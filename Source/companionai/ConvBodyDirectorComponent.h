@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
@@ -43,14 +43,16 @@ protected:
 	void UpdateStateMachine(float DeltaTime);
 
 	// State decisions
-	void ForceListening();
+	void ForceListening(float UserEnergy, float DeltaTime);
 	void EnterThinking();
 	void EnterSpeaking();
 	void EnterRecover();
 	void EnterIdle();
 
-	// Backchannel logic (rare reactions during listening)
-	void TryBackchannel(float DeltaTime, bool bUserTalking, float UserEnergy);
+	// Listening behavior layers
+	void UpdateMicroBackchannel(float DeltaTime, float UserEnergy);
+	void TryMediumBackchannel(float DeltaTime, float UserEnergy);
+	void UpdateGlanceAway(float DeltaTime, float UserEnergy);
 
 private:
 	UPROPERTY(Transient)
@@ -72,7 +74,7 @@ private:
 	float StateTimer = 0.f;
 	float ThinkingTarget = 0.6f;
 
-	// ===== Outputs to AnimBP (we will wire later) =====
+	// ===== Outputs to AnimBP =====
 public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	float ListenAlpha = 0.f;
@@ -89,6 +91,13 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	float HeadCadenceSpeed = 0.f;
 
+	// ✅ NEW: final degrees computed in C++
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
+	float HeadPitchDeg = 0.f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
+	float HeadYawDeg = 0.f;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	float BrowAlpha = 0.f;
 
@@ -98,20 +107,56 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	float ShoulderMicroAlpha = 0.f;
 
-	// Backchannel trigger
+	// Backchannel trigger (AnimBP listens for Pulse increments)
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	int32 BackchannelPulse = 0;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	EBackchannelType BackchannelType = EBackchannelType::None;
 
-	// ===== Backchannel tuning =====
+	// ===== Medium Backchannel tuning (animation triggers) =====
 private:
-	UPROPERTY(EditAnywhere, Category = "Body|Backchannel")
-	float BackchannelCooldownMin = 2.0f;
+	UPROPERTY(EditAnywhere, Category = "Body|Backchannel|Medium")
+	float MediumCooldownMin = 3.0f;
 
-	UPROPERTY(EditAnywhere, Category = "Body|Backchannel")
-	float BackchannelCooldownMax = 5.0f;
+	UPROPERTY(EditAnywhere, Category = "Body|Backchannel|Medium")
+	float MediumCooldownMax = 7.0f;
 
-	float BackchannelCooldown = 0.f;
+	float MediumCooldown = 0.f;
+
+	// ===== Micro Backchannel tuning (procedural pulses) =====
+	UPROPERTY(EditAnywhere, Category = "Body|Backchannel|Micro")
+	float MicroCooldownMin = 0.8f;
+
+	UPROPERTY(EditAnywhere, Category = "Body|Backchannel|Micro")
+	float MicroCooldownMax = 2.2f;
+
+	UPROPERTY(EditAnywhere, Category = "Body|Backchannel|Micro")
+	float MicroPulseDurationMin = 0.10f;
+
+	UPROPERTY(EditAnywhere, Category = "Body|Backchannel|Micro")
+	float MicroPulseDurationMax = 0.18f;
+
+	float MicroCooldown = 0.f;
+	float MicroPulseRemaining = 0.f;
+
+	// ===== Glance Away tuning =====
+	UPROPERTY(EditAnywhere, Category = "Body|GlanceAway")
+	float GlanceCooldownMin = 5.0f;
+
+	UPROPERTY(EditAnywhere, Category = "Body|GlanceAway")
+	float GlanceCooldownMax = 10.0f;
+
+	UPROPERTY(EditAnywhere, Category = "Body|GlanceAway")
+	float GlanceDurationMin = 0.30f;
+
+	UPROPERTY(EditAnywhere, Category = "Body|GlanceAway")
+	float GlanceDurationMax = 0.60f;
+
+	float GlanceCooldown = 0.f;
+	float GlanceRemaining = 0.f;
+
+	// ===== Listening drift/time =====
+	float ListeningTime = 0.f;
+	float DriftSeed = 0.f;
 };
