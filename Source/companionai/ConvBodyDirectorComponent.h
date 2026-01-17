@@ -36,10 +36,7 @@ protected:
 	virtual void BeginPlay() override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
-	// Finds RealtimeSignals component on same actor
 	void CacheSignals();
-
-	// Core state machine update
 	void UpdateStateMachine(float DeltaTime);
 
 	// State decisions
@@ -49,33 +46,32 @@ protected:
 	void EnterRecover();
 	void EnterIdle();
 
-	// Listening behavior layers
-	void UpdateMicroBackchannel(float DeltaTime, float UserEnergy);
-	void TryMediumBackchannel(float DeltaTime, float UserEnergy);
-	void UpdateGlanceAway(float DeltaTime, float UserEnergy);
+	// Simple nod loop (Listening only)
+	void UpdateSimpleNod(float DeltaTime, float UserEnergy);
+	float EvalNod01(float T01) const;
 
-private:
-	UPROPERTY(Transient)
-	TObjectPtr<URealtimeSignalsComponent> Signals = nullptr;
+	// Output helper
+	void ClearOutputsIdle();
 
-	// ===== State =====
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|State", meta = (AllowPrivateAccess = "true"))
-	EConversationBodyState State = EConversationBodyState::Idle;
+public:
+	// ✅ Debug / Manual control (so you can bind to Key T)
+	UFUNCTION(BlueprintCallable, Category = "Body|Debug")
+	void ToggleDebugForceListening();
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Body|Timing", meta = (AllowPrivateAccess = "true"))
-	float ThinkingMin = 0.4f;
+	UFUNCTION(BlueprintCallable, Category = "Body|Debug")
+	void SetDebugForceListening(bool bEnable);
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Body|Timing", meta = (AllowPrivateAccess = "true"))
-	float ThinkingMax = 1.0f;
+	UFUNCTION(BlueprintCallable, Category = "Body|Debug")
+	bool IsDebugForceListening() const { return bDebugForceListening; }
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Body|Timing", meta = (AllowPrivateAccess = "true"))
-	float RecoverDuration = 0.6f;
-
-	float StateTimer = 0.f;
-	float ThinkingTarget = 0.6f;
+	// Optional: Set energy when debug listening is active
+	UFUNCTION(BlueprintCallable, Category = "Body|Debug")
+	void SetDebugListeningEnergy(float InEnergy);
 
 	// ===== Outputs to AnimBP =====
-public:
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|State")
+	EConversationBodyState State = EConversationBodyState::Idle;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	float ListenAlpha = 0.f;
 
@@ -85,13 +81,14 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	float LookAtAlpha = 0.f;
 
+	// Speaking cadence (keep for later)
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	float HeadCadenceAmp = 0.f;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	float HeadCadenceSpeed = 0.f;
 
-	// ✅ NEW: final degrees computed in C++
+	// Head rotation outputs used by ModifyBone
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	float HeadPitchDeg = 0.f;
 
@@ -107,56 +104,69 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	float ShoulderMicroAlpha = 0.f;
 
-	// Backchannel trigger (AnimBP listens for Pulse increments)
+	// Backchannel trigger (kept for future)
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	int32 BackchannelPulse = 0;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	EBackchannelType BackchannelType = EBackchannelType::None;
 
-	// ===== Medium Backchannel tuning (animation triggers) =====
 private:
-	UPROPERTY(EditAnywhere, Category = "Body|Backchannel|Medium")
-	float MediumCooldownMin = 3.0f;
+	UPROPERTY(Transient)
+	TObjectPtr<URealtimeSignalsComponent> Signals = nullptr;
 
-	UPROPERTY(EditAnywhere, Category = "Body|Backchannel|Medium")
-	float MediumCooldownMax = 7.0f;
+	// ===== Timing =====
+	UPROPERTY(EditAnywhere, Category = "Body|Timing")
+	float ThinkingMin = 0.4f;
 
-	float MediumCooldown = 0.f;
+	UPROPERTY(EditAnywhere, Category = "Body|Timing")
+	float ThinkingMax = 1.0f;
 
-	// ===== Micro Backchannel tuning (procedural pulses) =====
-	UPROPERTY(EditAnywhere, Category = "Body|Backchannel|Micro")
-	float MicroCooldownMin = 0.8f;
+	UPROPERTY(EditAnywhere, Category = "Body|Timing")
+	float RecoverDuration = 0.6f;
 
-	UPROPERTY(EditAnywhere, Category = "Body|Backchannel|Micro")
-	float MicroCooldownMax = 2.2f;
+	float StateTimer = 0.f;
+	float ThinkingTarget = 0.6f;
 
-	UPROPERTY(EditAnywhere, Category = "Body|Backchannel|Micro")
-	float MicroPulseDurationMin = 0.10f;
+	// ===== Debug =====
+	UPROPERTY(EditAnywhere, Category = "Body|Debug")
+	bool bDebugForceListening = false;
 
-	UPROPERTY(EditAnywhere, Category = "Body|Backchannel|Micro")
-	float MicroPulseDurationMax = 0.18f;
+	UPROPERTY(EditAnywhere, Category = "Body|Debug", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float DebugListeningEnergy = 0.55f;
 
-	float MicroCooldown = 0.f;
-	float MicroPulseRemaining = 0.f;
+	// ===== Simple Listening Nod Tuning =====
+	UPROPERTY(EditAnywhere, Category = "Body|Listening|SimpleNod")
+	float WaitMin = 1.0f;
 
-	// ===== Glance Away tuning =====
-	UPROPERTY(EditAnywhere, Category = "Body|GlanceAway")
-	float GlanceCooldownMin = 5.0f;
+	UPROPERTY(EditAnywhere, Category = "Body|Listening|SimpleNod")
+	float WaitMax = 2.0f;
 
-	UPROPERTY(EditAnywhere, Category = "Body|GlanceAway")
-	float GlanceCooldownMax = 10.0f;
+	UPROPERTY(EditAnywhere, Category = "Body|Listening|SimpleNod")
+	float NodDurMin = 0.45f;
 
-	UPROPERTY(EditAnywhere, Category = "Body|GlanceAway")
-	float GlanceDurationMin = 0.30f;
+	UPROPERTY(EditAnywhere, Category = "Body|Listening|SimpleNod")
+	float NodDurMax = 0.95f;
 
-	UPROPERTY(EditAnywhere, Category = "Body|GlanceAway")
-	float GlanceDurationMax = 0.60f;
+	UPROPERTY(EditAnywhere, Category = "Body|Listening|SimpleNod")
+	float NodAmpMinDeg = 2.5f;
 
-	float GlanceCooldown = 0.f;
-	float GlanceRemaining = 0.f;
+	UPROPERTY(EditAnywhere, Category = "Body|Listening|SimpleNod")
+	float NodAmpMaxDeg = 7.5f;
 
-	// ===== Listening drift/time =====
-	float ListeningTime = 0.f;
-	float DriftSeed = 0.f;
+	UPROPERTY(EditAnywhere, Category = "Body|Listening|SimpleNod")
+	float DoubleNodChance = 0.20f;
+
+	UPROPERTY(EditAnywhere, Category = "Body|Listening|SimpleNod")
+	float HeavyNodChance = 0.10f;
+
+	// ===== Simple Nod Runtime =====
+	float WaitTimer = 0.f;
+	float NextWait = 1.4f;
+
+	bool  bNodActive = false;
+	float NodTime = 0.f;
+	float NodDuration = 0.7f;
+	float NodAmpDeg = 4.f;
+	int32 NodCycles = 1; // 1=single, 2=double
 };

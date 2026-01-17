@@ -10,17 +10,11 @@ UConvBodyDirectorComponent::UConvBodyDirectorComponent()
 void UConvBodyDirectorComponent::BeginPlay()
 {
 	Super::BeginPlay();
-
 	CacheSignals();
 	EnterIdle();
 
-	// Seeds
-	DriftSeed = FMath::FRandRange(0.f, 1000.f);
-
-	// Start cooldowns randomized so it doesn't feel clockwork
-	MediumCooldown = FMath::FRandRange(MediumCooldownMin, MediumCooldownMax);
-	MicroCooldown = FMath::FRandRange(MicroCooldownMin, MicroCooldownMax);
-	GlanceCooldown = FMath::FRandRange(GlanceCooldownMin, GlanceCooldownMax);
+	NextWait = FMath::FRandRange(WaitMin, WaitMax);
+	WaitTimer = 0.f;
 }
 
 void UConvBodyDirectorComponent::CacheSignals()
@@ -41,28 +35,69 @@ void UConvBodyDirectorComponent::TickComponent(float DeltaTime, ELevelTick TickT
 	UpdateStateMachine(DeltaTime);
 }
 
+void UConvBodyDirectorComponent::ToggleDebugForceListening()
+{
+	bDebugForceListening = !bDebugForceListening;
+
+	// Reset nod loop when toggling ON
+	if (bDebugForceListening)
+	{
+		WaitTimer = 0.f;
+		NextWait = FMath::FRandRange(WaitMin, WaitMax);
+		bNodActive = false;
+		NodTime = 0.f;
+		NodCycles = 1;
+	}
+}
+
+void UConvBodyDirectorComponent::SetDebugForceListening(bool bEnable)
+{
+	bDebugForceListening = bEnable;
+
+	if (bDebugForceListening)
+	{
+		WaitTimer = 0.f;
+		NextWait = FMath::FRandRange(WaitMin, WaitMax);
+		bNodActive = false;
+		NodTime = 0.f;
+		NodCycles = 1;
+	}
+}
+
+void UConvBodyDirectorComponent::SetDebugListeningEnergy(float InEnergy)
+{
+	DebugListeningEnergy = FMath::Clamp(InEnergy, 0.f, 1.f);
+}
+
 void UConvBodyDirectorComponent::UpdateStateMachine(float DeltaTime)
 {
-	// If no signals, just idle safely
+	// If signals missing, just idle safely
 	if (!Signals)
 	{
 		EnterIdle();
+		ClearOutputsIdle();
 		return;
 	}
 
-	const bool bUserTalking = Signals->bUserTalking;
-	const float UserEnergy = FMath::Clamp(Signals->UserEnergy, 0.f, 1.f);
+	// ✅ Decide input signals (REAL or DEBUG)
+	bool  bUserTalking = Signals->bUserTalking;
+	float UserEnergy = FMath::Clamp(Signals->UserEnergy, 0.f, 1.f);
 
-	const bool bAITalking = Signals->bAITalking;
+	const bool  bAITalking = Signals->bAITalking;
 	const float AIEnergy = FMath::Clamp(Signals->AIEnergy, 0.f, 1.f);
 
-	// 🛑 GLOBAL RULE: user talking always wins
+	// Debug override: Force Listening even if user not talking
+	if (bDebugForceListening)
+	{
+		bUserTalking = true;
+		UserEnergy = DebugListeningEnergy;
+	}
+
+	// 🛑 Global rule: user talking wins always
 	if (bUserTalking)
 	{
 		ForceListening(UserEnergy, DeltaTime);
-		UpdateMicroBackchannel(DeltaTime, UserEnergy);
-		TryMediumBackchannel(DeltaTime, UserEnergy);
-		UpdateGlanceAway(DeltaTime, UserEnergy);
+		UpdateSimpleNod(DeltaTime, UserEnergy);
 		return;
 	}
 
@@ -72,10 +107,14 @@ void UConvBodyDirectorComponent::UpdateStateMachine(float DeltaTime)
 	switch (State)
 	{
 	case EConversationBodyState::Idle:
-		if (bAITalking) EnterSpeaking();
+		if (bAITalking)
+		{
+			EnterSpeaking();
+		}
 		break;
 
 	case EConversationBodyState::Listening:
+		// user stopped talking -> thinking beat
 		EnterThinking();
 		break;
 
@@ -98,7 +137,7 @@ void UConvBodyDirectorComponent::UpdateStateMachine(float DeltaTime)
 		}
 		else
 		{
-			// speaking outputs (cadence driven by AIEnergy)
+			// Speaking outputs
 			SpeakAlpha = 1.f;
 			ListenAlpha = 0.f;
 			LookAtAlpha = 0.7f;
@@ -110,10 +149,10 @@ void UConvBodyDirectorComponent::UpdateStateMachine(float DeltaTime)
 			MouthAlpha = FMath::Clamp(0.2f + AIEnergy * 0.8f, 0.f, 1.f);
 			ShoulderMicroAlpha = 0.25f;
 
-			// ✅ Director computes degrees for speaking too (slightly calmer)
+			// Simple speaking head motion
 			const float Phase = StateTimer * HeadCadenceSpeed;
-			HeadPitchDeg = FMath::Sin(Phase) * HeadCadenceAmp * 55.f;
-			HeadYawDeg = FMath::Sin((Phase * 0.85f) + 1.3f) * HeadCadenceAmp * 40.f;
+			HeadPitchDeg = FMath::Sin(Phase) * (HeadCadenceAmp * 10.f);
+			HeadYawDeg = FMath::Sin(Phase * 0.85f + 1.3f) * (HeadCadenceAmp * 8.f);
 		}
 		break;
 
@@ -125,12 +164,14 @@ void UConvBodyDirectorComponent::UpdateStateMachine(float DeltaTime)
 		else
 		{
 			const float T = 1.f - (StateTimer / RecoverDuration);
+
 			SpeakAlpha = 0.f;
 			ListenAlpha = 0.f;
 			LookAtAlpha = 0.3f;
 
 			HeadCadenceAmp = 0.05f * T;
 			HeadCadenceSpeed = 0.8f;
+
 			BrowAlpha = 0.05f * T;
 			MouthAlpha = 0.f;
 			ShoulderMicroAlpha = 0.1f * T;
@@ -148,21 +189,27 @@ void UConvBodyDirectorComponent::UpdateStateMachine(float DeltaTime)
 	// Idle outputs
 	if (State == EConversationBodyState::Idle)
 	{
-		ListenAlpha = 0.f;
-		SpeakAlpha = 0.f;
-		LookAtAlpha = 0.2f;
-
-		HeadCadenceAmp = 0.f;
-		HeadCadenceSpeed = 0.f;
-		BrowAlpha = 0.f;
-		MouthAlpha = 0.f;
-		ShoulderMicroAlpha = 0.f;
-
-		HeadPitchDeg = 0.f;
-		HeadYawDeg = 0.f;
-
-		BackchannelType = EBackchannelType::None;
+		ClearOutputsIdle();
 	}
+}
+
+void UConvBodyDirectorComponent::ClearOutputsIdle()
+{
+	ListenAlpha = 0.f;
+	SpeakAlpha = 0.f;
+	LookAtAlpha = 0.2f;
+
+	HeadCadenceAmp = 0.f;
+	HeadCadenceSpeed = 0.f;
+
+	BrowAlpha = 0.f;
+	MouthAlpha = 0.f;
+	ShoulderMicroAlpha = 0.f;
+
+	HeadPitchDeg = 0.f;
+	HeadYawDeg = 0.f;
+
+	BackchannelType = EBackchannelType::None;
 }
 
 void UConvBodyDirectorComponent::ForceListening(float UserEnergy, float DeltaTime)
@@ -172,134 +219,113 @@ void UConvBodyDirectorComponent::ForceListening(float UserEnergy, float DeltaTim
 		State = EConversationBodyState::Listening;
 		StateTimer = 0.f;
 
-		// reset listening specific timers
-		ListeningTime = 0.f;
+		// Reset nod loop when entering listening
+		WaitTimer = 0.f;
+		NextWait = FMath::FRandRange(WaitMin, WaitMax);
 
-		MediumCooldown = FMath::FRandRange(MediumCooldownMin, MediumCooldownMax);
-		MicroCooldown = FMath::FRandRange(MicroCooldownMin, MicroCooldownMax);
-		MicroPulseRemaining = 0.f;
-
-		GlanceCooldown = FMath::FRandRange(GlanceCooldownMin, GlanceCooldownMax);
-		GlanceRemaining = 0.f;
+		bNodActive = false;
+		NodTime = 0.f;
+		NodCycles = 1;
 
 		BackchannelType = EBackchannelType::None;
 	}
-
-	ListeningTime += DeltaTime;
 
 	// Listening outputs
 	ListenAlpha = 1.f;
 	SpeakAlpha = 0.f;
-	LookAtAlpha = 0.85f;
+	LookAtAlpha = 0.90f;
 
-	// ✅ Always-on listening cadence (energy driven)
-	const float BaseAmp = FMath::Lerp(0.015f, 0.070f, UserEnergy);
-	const float BaseSpeed = FMath::Lerp(0.40f, 1.35f, UserEnergy);
+	HeadCadenceAmp = 0.f;
+	HeadCadenceSpeed = 0.f;
 
-	// subtle drift so it doesn't feel mathematically constant
-	const float Drift01 = 0.5f + 0.5f * FMath::Sin((ListeningTime * 0.35f) + DriftSeed);
-	const float AmpDrift = FMath::Lerp(-0.008f, 0.008f, Drift01);
-	const float SpeedDrift = FMath::Lerp(-0.10f, 0.10f, Drift01);
-
-	float FinalAmp = BaseAmp + AmpDrift;
-	float FinalSpeed = BaseSpeed + SpeedDrift;
-
-	// ✅ Micro pulse adds a tiny acknowledgement kick
-	if (MicroPulseRemaining > 0.f)
-	{
-		FinalAmp += FMath::Lerp(0.010f, 0.030f, UserEnergy);
-		MicroPulseRemaining = FMath::Max(0.f, MicroPulseRemaining - DeltaTime);
-	}
-
-	HeadCadenceAmp = FMath::Clamp(FinalAmp, 0.f, 0.12f);
-	HeadCadenceSpeed = FMath::Clamp(FinalSpeed, 0.f, 2.0f);
-
-	// facial/body micro (subtle)
-	BrowAlpha = FMath::Clamp(0.06f + (UserEnergy * 0.14f) + (AmpDrift * 2.0f), 0.f, 0.35f);
+	BrowAlpha = FMath::Clamp(0.05f + (UserEnergy * 0.10f), 0.f, 0.25f);
 	MouthAlpha = 0.f;
-	ShoulderMicroAlpha = FMath::Clamp(0.10f + UserEnergy * 0.20f, 0.f, 0.40f);
+	ShoulderMicroAlpha = FMath::Clamp(0.10f + (UserEnergy * 0.15f), 0.f, 0.35f);
 
-	// ✅ NEW: Director generates final head degrees (Expressive Listener)
-	const float Phase = ListeningTime * HeadCadenceSpeed;
-
-	const float PitchWave = FMath::Sin(Phase);
-	const float YawWave = FMath::Sin((Phase * 0.85f) + 1.3f);
-
-	const float PitchScaleDeg = 75.f;
-	const float YawScaleDeg = 55.f;
-
-	HeadPitchDeg = PitchWave * HeadCadenceAmp * PitchScaleDeg;
-	HeadYawDeg = YawWave * HeadCadenceAmp * YawScaleDeg;
+	HeadYawDeg = 0.f;
 }
 
-void UConvBodyDirectorComponent::UpdateMicroBackchannel(float DeltaTime, float UserEnergy)
+float UConvBodyDirectorComponent::EvalNod01(float T01) const
 {
-	if (State != EConversationBodyState::Listening) return;
-
-	MicroCooldown -= DeltaTime;
-	if (MicroCooldown > 0.f) return;
-
-	// Trigger a micro pulse
-	MicroPulseRemaining = FMath::FRandRange(MicroPulseDurationMin, MicroPulseDurationMax);
-
-	// Next cooldown based on energy (higher energy -> more frequent)
-	const float MinCd = FMath::Lerp(MicroCooldownMin, 0.6f, UserEnergy);
-	const float MaxCd = FMath::Lerp(MicroCooldownMax, 1.6f, UserEnergy);
-	MicroCooldown = FMath::FRandRange(MinCd, MaxCd);
+	const float T = FMath::Clamp(T01, 0.f, 1.f);
+	return FMath::Sin(T * PI);
 }
 
-void UConvBodyDirectorComponent::TryMediumBackchannel(float DeltaTime, float UserEnergy)
+void UConvBodyDirectorComponent::UpdateSimpleNod(float DeltaTime, float UserEnergy)
 {
-	if (State != EConversationBodyState::Listening) return;
-
-	MediumCooldown -= DeltaTime;
-	if (MediumCooldown > 0.f) return;
-
-	// Chance influenced by energy
-	const float Chance = FMath::Clamp(0.12f + (UserEnergy * 0.28f), 0.12f, 0.40f);
-
-	if (FMath::FRand() < Chance)
+	if (!bNodActive)
 	{
-		BackchannelType = (FMath::FRand() < 0.70f) ? EBackchannelType::Nod : EBackchannelType::Tilt;
-		BackchannelPulse += 1;
-	}
-	else
-	{
-		BackchannelType = EBackchannelType::None;
-	}
+		WaitTimer += DeltaTime;
 
-	// Next medium cooldown: higher energy -> slightly more frequent
-	const float MinCd = FMath::Lerp(MediumCooldownMin, 2.2f, UserEnergy);
-	const float MaxCd = FMath::Lerp(MediumCooldownMax, 5.2f, UserEnergy);
-	MediumCooldown = FMath::FRandRange(MinCd, MaxCd);
-}
+		const float EnergySpeed = FMath::Lerp(1.0f, 1.35f, UserEnergy);
 
-void UConvBodyDirectorComponent::UpdateGlanceAway(float DeltaTime, float UserEnergy)
-{
-	if (State != EConversationBodyState::Listening) return;
+		if (WaitTimer >= (NextWait / EnergySpeed))
+		{
+			WaitTimer = 0.f;
+			bNodActive = true;
 
-	// If currently glancing away, keep it short
-	if (GlanceRemaining > 0.f)
-	{
-		GlanceRemaining = FMath::Max(0.f, GlanceRemaining - DeltaTime);
+			NodDuration = FMath::FRandRange(NodDurMin, NodDurMax);
+			NodAmpDeg = FMath::FRandRange(NodAmpMinDeg, NodAmpMaxDeg);
 
-		// Lower look-at briefly (never drop to 0)
-		const float Drop = FMath::Lerp(0.18f, 0.28f, UserEnergy);
-		LookAtAlpha = FMath::Clamp(0.85f - Drop, 0.45f, 0.85f);
+			NodAmpDeg *= FMath::Lerp(1.0f, 1.25f, UserEnergy);
 
+			const float R = FMath::FRand();
+
+			if (R < HeavyNodChance)
+			{
+				NodCycles = 1;
+				NodDuration *= 1.35f;
+				NodAmpDeg *= 1.15f;
+			}
+			else if (R < (HeavyNodChance + DoubleNodChance))
+			{
+				NodCycles = 2;
+				NodAmpDeg *= 0.90f;
+			}
+			else
+			{
+				NodCycles = 1;
+			}
+
+			NodTime = 0.f;
+			NextWait = FMath::FRandRange(WaitMin, WaitMax);
+
+			BackchannelType = EBackchannelType::Nod;
+			BackchannelPulse += 1;
+		}
+
+		HeadPitchDeg = 0.f;
 		return;
 	}
 
-	GlanceCooldown -= DeltaTime;
-	if (GlanceCooldown > 0.f) return;
+	NodTime += DeltaTime;
 
-	// Start a glance away (rare)
-	GlanceRemaining = FMath::FRandRange(GlanceDurationMin, GlanceDurationMax);
+	const float T01 = NodTime / FMath::Max(0.001f, NodDuration);
+	if (T01 >= 1.f)
+	{
+		bNodActive = false;
+		HeadPitchDeg = 0.f;
+		return;
+	}
 
-	// Reset cooldown (higher energy -> slightly more glances, but still rare)
-	const float MinCd = FMath::Lerp(GlanceCooldownMin, 3.5f, UserEnergy);
-	const float MaxCd = FMath::Lerp(GlanceCooldownMax, 7.5f, UserEnergy);
-	GlanceCooldown = FMath::FRandRange(MinCd, MaxCd);
+	float Curve = 0.f;
+
+	if (NodCycles == 1)
+	{
+		Curve = EvalNod01(T01);
+	}
+	else
+	{
+		const float LocalT = FMath::Fmod(T01 * 2.f, 1.f);
+		Curve = EvalNod01(LocalT);
+
+		if (T01 >= 0.5f)
+		{
+			Curve *= 0.65f;
+		}
+	}
+
+	HeadPitchDeg = Curve * NodAmpDeg;
 }
 
 void UConvBodyDirectorComponent::EnterThinking()
@@ -308,19 +334,16 @@ void UConvBodyDirectorComponent::EnterThinking()
 	StateTimer = 0.f;
 	ThinkingTarget = FMath::FRandRange(ThinkingMin, ThinkingMax);
 
-	// Thinking outputs
 	ListenAlpha = 0.35f;
 	SpeakAlpha = 0.f;
 	LookAtAlpha = 0.3f;
 
-	HeadCadenceAmp = 0.03f;
-	HeadCadenceSpeed = 0.6f;
+	HeadPitchDeg = 0.f;
+	HeadYawDeg = 0.f;
+
 	BrowAlpha = 0.15f;
 	MouthAlpha = 0.f;
 	ShoulderMicroAlpha = 0.1f;
-
-	HeadPitchDeg = 0.f;
-	HeadYawDeg = 0.f;
 
 	BackchannelType = EBackchannelType::None;
 }
@@ -329,7 +352,6 @@ void UConvBodyDirectorComponent::EnterSpeaking()
 {
 	State = EConversationBodyState::Speaking;
 	StateTimer = 0.f;
-
 	BackchannelType = EBackchannelType::None;
 }
 
@@ -337,7 +359,6 @@ void UConvBodyDirectorComponent::EnterRecover()
 {
 	State = EConversationBodyState::Recover;
 	StateTimer = 0.f;
-
 	BackchannelType = EBackchannelType::None;
 }
 
@@ -345,9 +366,5 @@ void UConvBodyDirectorComponent::EnterIdle()
 {
 	State = EConversationBodyState::Idle;
 	StateTimer = 0.f;
-
 	BackchannelType = EBackchannelType::None;
-
-	HeadPitchDeg = 0.f;
-	HeadYawDeg = 0.f;
 }
