@@ -1,4 +1,4 @@
-#include "RealtimeSignalsComponent.h"
+﻿#include "RealtimeSignalsComponent.h"
 
 URealtimeSignalsComponent::URealtimeSignalsComponent()
 {
@@ -14,7 +14,7 @@ void URealtimeSignalsComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
-	// Step 1: debug override so you can test instantly
+	// Debug override so you can test instantly
 	if (bDebugOverride)
 	{
 		bUserTalking = DebugUserTalking;
@@ -24,5 +24,44 @@ void URealtimeSignalsComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 		AIEnergy = DebugAIEnergy;
 
 		InteractionMode = DebugMode;
+		SpeakingStyle = DebugSpeakingStyle;
+	}
+}
+
+void URealtimeSignalsComponent::ToggleDebugUserTalking()
+{
+	bDebugOverride = true;
+	DebugUserTalking = !DebugUserTalking;
+
+	// User talking wins → AI stops
+	if (DebugUserTalking)
+	{
+		DebugAITalking = false;
+	}
+}
+
+void URealtimeSignalsComponent::ToggleDebugAITalking()
+{
+	bDebugOverride = true;
+	DebugAITalking = !DebugAITalking;
+
+	// AI talking → User stops
+	if (DebugAITalking)
+	{
+		DebugUserTalking = false;
+	}
+}
+
+void URealtimeSignalsComponent::CycleDebugSpeakingStyle()
+{
+	bDebugOverride = true;
+
+	if (DebugSpeakingStyle == EDebugSpeakingStyle::Talk)
+	{
+		DebugSpeakingStyle = EDebugSpeakingStyle::LowKey;
+	}
+	else
+	{
+		DebugSpeakingStyle = EDebugSpeakingStyle::Talk;
 	}
 }

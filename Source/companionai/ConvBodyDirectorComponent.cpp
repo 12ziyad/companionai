@@ -35,65 +35,24 @@ void UConvBodyDirectorComponent::TickComponent(float DeltaTime, ELevelTick TickT
 	UpdateStateMachine(DeltaTime);
 }
 
-void UConvBodyDirectorComponent::ToggleDebugForceListening()
-{
-	bDebugForceListening = !bDebugForceListening;
-
-	// Reset nod loop when toggling ON
-	if (bDebugForceListening)
-	{
-		WaitTimer = 0.f;
-		NextWait = FMath::FRandRange(WaitMin, WaitMax);
-		bNodActive = false;
-		NodTime = 0.f;
-		NodCycles = 1;
-	}
-}
-
-void UConvBodyDirectorComponent::SetDebugForceListening(bool bEnable)
-{
-	bDebugForceListening = bEnable;
-
-	if (bDebugForceListening)
-	{
-		WaitTimer = 0.f;
-		NextWait = FMath::FRandRange(WaitMin, WaitMax);
-		bNodActive = false;
-		NodTime = 0.f;
-		NodCycles = 1;
-	}
-}
-
-void UConvBodyDirectorComponent::SetDebugListeningEnergy(float InEnergy)
-{
-	DebugListeningEnergy = FMath::Clamp(InEnergy, 0.f, 1.f);
-}
-
 void UConvBodyDirectorComponent::UpdateStateMachine(float DeltaTime)
 {
-	// If signals missing, just idle safely
 	if (!Signals)
 	{
 		EnterIdle();
-		ClearOutputsIdle();
 		return;
 	}
 
-	// ✅ Decide input signals (REAL or DEBUG)
-	bool  bUserTalking = Signals->bUserTalking;
-	float UserEnergy = FMath::Clamp(Signals->UserEnergy, 0.f, 1.f);
+	const bool bUserTalking = Signals->bUserTalking;
+	const float UserEnergy = FMath::Clamp(Signals->UserEnergy, 0.f, 1.f);
 
-	const bool  bAITalking = Signals->bAITalking;
+	const bool bAITalking = Signals->bAITalking;
 	const float AIEnergy = FMath::Clamp(Signals->AIEnergy, 0.f, 1.f);
 
-	// Debug override: Force Listening even if user not talking
-	if (bDebugForceListening)
-	{
-		bUserTalking = true;
-		UserEnergy = DebugListeningEnergy;
-	}
+	// ✅ read speaking style (Talk vs LowKey)
+	bSpeakLowKey = (Signals->SpeakingStyle == EDebugSpeakingStyle::LowKey);
 
-	// 🛑 Global rule: user talking wins always
+	// 🛑 Global: user talking always wins
 	if (bUserTalking)
 	{
 		ForceListening(UserEnergy, DeltaTime);
@@ -101,7 +60,6 @@ void UConvBodyDirectorComponent::UpdateStateMachine(float DeltaTime)
 		return;
 	}
 
-	// No user talking
 	StateTimer += DeltaTime;
 
 	switch (State)
@@ -114,7 +72,6 @@ void UConvBodyDirectorComponent::UpdateStateMachine(float DeltaTime)
 		break;
 
 	case EConversationBodyState::Listening:
-		// user stopped talking -> thinking beat
 		EnterThinking();
 		break;
 
@@ -137,7 +94,6 @@ void UConvBodyDirectorComponent::UpdateStateMachine(float DeltaTime)
 		}
 		else
 		{
-			// Speaking outputs
 			SpeakAlpha = 1.f;
 			ListenAlpha = 0.f;
 			LookAtAlpha = 0.7f;
@@ -149,7 +105,6 @@ void UConvBodyDirectorComponent::UpdateStateMachine(float DeltaTime)
 			MouthAlpha = FMath::Clamp(0.2f + AIEnergy * 0.8f, 0.f, 1.f);
 			ShoulderMicroAlpha = 0.25f;
 
-			// Simple speaking head motion
 			const float Phase = StateTimer * HeadCadenceSpeed;
 			HeadPitchDeg = FMath::Sin(Phase) * (HeadCadenceAmp * 10.f);
 			HeadYawDeg = FMath::Sin(Phase * 0.85f + 1.3f) * (HeadCadenceAmp * 8.f);
@@ -186,30 +141,24 @@ void UConvBodyDirectorComponent::UpdateStateMachine(float DeltaTime)
 		break;
 	}
 
-	// Idle outputs
 	if (State == EConversationBodyState::Idle)
 	{
-		ClearOutputsIdle();
+		ListenAlpha = 0.f;
+		SpeakAlpha = 0.f;
+		LookAtAlpha = 0.2f;
+
+		HeadCadenceAmp = 0.f;
+		HeadCadenceSpeed = 0.f;
+
+		BrowAlpha = 0.f;
+		MouthAlpha = 0.f;
+		ShoulderMicroAlpha = 0.f;
+
+		HeadPitchDeg = 0.f;
+		HeadYawDeg = 0.f;
+
+		BackchannelType = EBackchannelType::None;
 	}
-}
-
-void UConvBodyDirectorComponent::ClearOutputsIdle()
-{
-	ListenAlpha = 0.f;
-	SpeakAlpha = 0.f;
-	LookAtAlpha = 0.2f;
-
-	HeadCadenceAmp = 0.f;
-	HeadCadenceSpeed = 0.f;
-
-	BrowAlpha = 0.f;
-	MouthAlpha = 0.f;
-	ShoulderMicroAlpha = 0.f;
-
-	HeadPitchDeg = 0.f;
-	HeadYawDeg = 0.f;
-
-	BackchannelType = EBackchannelType::None;
 }
 
 void UConvBodyDirectorComponent::ForceListening(float UserEnergy, float DeltaTime)
@@ -219,7 +168,6 @@ void UConvBodyDirectorComponent::ForceListening(float UserEnergy, float DeltaTim
 		State = EConversationBodyState::Listening;
 		StateTimer = 0.f;
 
-		// Reset nod loop when entering listening
 		WaitTimer = 0.f;
 		NextWait = FMath::FRandRange(WaitMin, WaitMax);
 
@@ -230,7 +178,6 @@ void UConvBodyDirectorComponent::ForceListening(float UserEnergy, float DeltaTim
 		BackchannelType = EBackchannelType::None;
 	}
 
-	// Listening outputs
 	ListenAlpha = 1.f;
 	SpeakAlpha = 0.f;
 	LookAtAlpha = 0.90f;
@@ -256,7 +203,6 @@ void UConvBodyDirectorComponent::UpdateSimpleNod(float DeltaTime, float UserEner
 	if (!bNodActive)
 	{
 		WaitTimer += DeltaTime;
-
 		const float EnergySpeed = FMath::Lerp(1.0f, 1.35f, UserEnergy);
 
 		if (WaitTimer >= (NextWait / EnergySpeed))
@@ -266,7 +212,6 @@ void UConvBodyDirectorComponent::UpdateSimpleNod(float DeltaTime, float UserEner
 
 			NodDuration = FMath::FRandRange(NodDurMin, NodDurMax);
 			NodAmpDeg = FMath::FRandRange(NodAmpMinDeg, NodAmpMaxDeg);
-
 			NodAmpDeg *= FMath::Lerp(1.0f, 1.25f, UserEnergy);
 
 			const float R = FMath::FRand();

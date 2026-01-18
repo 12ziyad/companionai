@@ -39,39 +39,36 @@ protected:
 	void CacheSignals();
 	void UpdateStateMachine(float DeltaTime);
 
-	// State decisions
 	void ForceListening(float UserEnergy, float DeltaTime);
 	void EnterThinking();
 	void EnterSpeaking();
 	void EnterRecover();
 	void EnterIdle();
 
-	// Simple nod loop (Listening only)
 	void UpdateSimpleNod(float DeltaTime, float UserEnergy);
 	float EvalNod01(float T01) const;
 
-	// Output helper
-	void ClearOutputsIdle();
+private:
+	UPROPERTY(Transient)
+	TObjectPtr<URealtimeSignalsComponent> Signals = nullptr;
 
-public:
-	// ✅ Debug / Manual control (so you can bind to Key T)
-	UFUNCTION(BlueprintCallable, Category = "Body|Debug")
-	void ToggleDebugForceListening();
-
-	UFUNCTION(BlueprintCallable, Category = "Body|Debug")
-	void SetDebugForceListening(bool bEnable);
-
-	UFUNCTION(BlueprintCallable, Category = "Body|Debug")
-	bool IsDebugForceListening() const { return bDebugForceListening; }
-
-	// Optional: Set energy when debug listening is active
-	UFUNCTION(BlueprintCallable, Category = "Body|Debug")
-	void SetDebugListeningEnergy(float InEnergy);
-
-	// ===== Outputs to AnimBP =====
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|State")
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|State", meta = (AllowPrivateAccess = "true"))
 	EConversationBodyState State = EConversationBodyState::Idle;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Body|Timing", meta = (AllowPrivateAccess = "true"))
+	float ThinkingMin = 0.4f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Body|Timing", meta = (AllowPrivateAccess = "true"))
+	float ThinkingMax = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Body|Timing", meta = (AllowPrivateAccess = "true"))
+	float RecoverDuration = 0.6f;
+
+	float StateTimer = 0.f;
+	float ThinkingTarget = 0.6f;
+
+public:
+	// ===== Outputs to AnimBP =====
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	float ListenAlpha = 0.f;
 
@@ -81,14 +78,12 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	float LookAtAlpha = 0.f;
 
-	// Speaking cadence (keep for later)
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	float HeadCadenceAmp = 0.f;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	float HeadCadenceSpeed = 0.f;
 
-	// Head rotation outputs used by ModifyBone
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	float HeadPitchDeg = 0.f;
 
@@ -104,37 +99,17 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	float ShoulderMicroAlpha = 0.f;
 
-	// Backchannel trigger (kept for future)
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	int32 BackchannelPulse = 0;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	EBackchannelType BackchannelType = EBackchannelType::None;
 
+	// ✅ NEW: speaking style selector for your bool blend in AnimGraph
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
+	bool bSpeakLowKey = false;
+
 private:
-	UPROPERTY(Transient)
-	TObjectPtr<URealtimeSignalsComponent> Signals = nullptr;
-
-	// ===== Timing =====
-	UPROPERTY(EditAnywhere, Category = "Body|Timing")
-	float ThinkingMin = 0.4f;
-
-	UPROPERTY(EditAnywhere, Category = "Body|Timing")
-	float ThinkingMax = 1.0f;
-
-	UPROPERTY(EditAnywhere, Category = "Body|Timing")
-	float RecoverDuration = 0.6f;
-
-	float StateTimer = 0.f;
-	float ThinkingTarget = 0.6f;
-
-	// ===== Debug =====
-	UPROPERTY(EditAnywhere, Category = "Body|Debug")
-	bool bDebugForceListening = false;
-
-	UPROPERTY(EditAnywhere, Category = "Body|Debug", meta = (ClampMin = "0.0", ClampMax = "1.0"))
-	float DebugListeningEnergy = 0.55f;
-
 	// ===== Simple Listening Nod Tuning =====
 	UPROPERTY(EditAnywhere, Category = "Body|Listening|SimpleNod")
 	float WaitMin = 1.0f;
@@ -160,7 +135,6 @@ private:
 	UPROPERTY(EditAnywhere, Category = "Body|Listening|SimpleNod")
 	float HeavyNodChance = 0.10f;
 
-	// ===== Simple Nod Runtime =====
 	float WaitTimer = 0.f;
 	float NextWait = 1.4f;
 
@@ -168,5 +142,5 @@ private:
 	float NodTime = 0.f;
 	float NodDuration = 0.7f;
 	float NodAmpDeg = 4.f;
-	int32 NodCycles = 1; // 1=single, 2=double
+	int32 NodCycles = 1;
 };

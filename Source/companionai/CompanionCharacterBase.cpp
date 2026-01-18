@@ -10,6 +10,11 @@
 #include "RealtimeSignalsComponent.h"
 #include "ConvBodyDirectorComponent.h"
 
+static float Clamp01(float V)
+{
+	return FMath::Clamp(V, 0.0f, 1.0f);
+}
+
 ACompanionCharacterBase::ACompanionCharacterBase()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -27,14 +32,13 @@ void ACompanionCharacterBase::BeginPlay()
 		ApplyInitialDebugValues();
 	}
 
-	// BIG confirmation: C++ is running
 	PushToast(TEXT("✅ C++ BeginPlay: CompanionCharacterBase is RUNNING"), 4.0f);
 
 	// Input fallback (if not possessed)
 	EnsureInputBound();
 
 	// One-time help text
-	PushToast(TEXT("Keys: T=UserTalk  G=AITalk  Y/H=UserEnergy  U/J=AIEnergy  V=Voice  B=Typed  R=Reset"), 6.0f);
+	PushToast(TEXT("Keys: T=UserTalk  G=AITalk  B=SpeakStyle(Talk/LowKey)  Y/H=UserEnergy  U/J=AIEnergy  V=Voice  N=Typed  R=Reset"), 7.0f);
 }
 
 void ACompanionCharacterBase::Tick(float DeltaTime)
@@ -61,7 +65,6 @@ void ACompanionCharacterBase::Tick(float DeltaTime)
 void ACompanionCharacterBase::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
 	Super::SetupPlayerInputComponent(PlayerInputComponent);
-
 	BindDebugKeys(PlayerInputComponent);
 }
 
@@ -69,9 +72,10 @@ void ACompanionCharacterBase::BindDebugKeys(UInputComponent* IC)
 {
 	if (!IC || bKeysBound) return;
 
-	// Debug keybinds
 	IC->BindKey(EKeys::T, IE_Pressed, this, &ACompanionCharacterBase::ToggleUserTalking);
 	IC->BindKey(EKeys::G, IE_Pressed, this, &ACompanionCharacterBase::ToggleAITalking);
+
+	IC->BindKey(EKeys::B, IE_Pressed, this, &ACompanionCharacterBase::CycleSpeakingStyle);
 
 	IC->BindKey(EKeys::Y, IE_Pressed, this, &ACompanionCharacterBase::UserEnergyUp);
 	IC->BindKey(EKeys::H, IE_Pressed, this, &ACompanionCharacterBase::UserEnergyDown);
@@ -80,7 +84,7 @@ void ACompanionCharacterBase::BindDebugKeys(UInputComponent* IC)
 	IC->BindKey(EKeys::J, IE_Pressed, this, &ACompanionCharacterBase::AIEnergyDown);
 
 	IC->BindKey(EKeys::V, IE_Pressed, this, &ACompanionCharacterBase::SetModeVoice);
-	IC->BindKey(EKeys::B, IE_Pressed, this, &ACompanionCharacterBase::SetModeTyped);
+	IC->BindKey(EKeys::N, IE_Pressed, this, &ACompanionCharacterBase::SetModeTyped);
 
 	IC->BindKey(EKeys::R, IE_Pressed, this, &ACompanionCharacterBase::ResetSignals);
 
@@ -133,6 +137,7 @@ void ACompanionCharacterBase::ApplyInitialDebugValues()
 	Signals->DebugAIEnergy = Clamp01(StartAIEnergy);
 
 	Signals->DebugMode = EInteractionMode::Voice;
+	Signals->DebugSpeakingStyle = EDebugSpeakingStyle::Talk;
 }
 
 void ACompanionCharacterBase::ToggleUserTalking()
@@ -140,7 +145,8 @@ void ACompanionCharacterBase::ToggleUserTalking()
 	if (!Signals) { PushToast(TEXT("❌ Signals NULL")); return; }
 	EnsureSignalsDebugOverride();
 
-	Signals->DebugUserTalking = !Signals->DebugUserTalking;
+	Signals->ToggleDebugUserTalking();
+
 	PushToast(FString::Printf(TEXT("UserTalking: %s"), Signals->DebugUserTalking ? TEXT("ON") : TEXT("OFF")));
 }
 
@@ -149,8 +155,20 @@ void ACompanionCharacterBase::ToggleAITalking()
 	if (!Signals) { PushToast(TEXT("❌ Signals NULL")); return; }
 	EnsureSignalsDebugOverride();
 
-	Signals->DebugAITalking = !Signals->DebugAITalking;
+	Signals->ToggleDebugAITalking();
+
 	PushToast(FString::Printf(TEXT("AITalking: %s"), Signals->DebugAITalking ? TEXT("ON") : TEXT("OFF")));
+}
+
+void ACompanionCharacterBase::CycleSpeakingStyle()
+{
+	if (!Signals) { PushToast(TEXT("❌ Signals NULL")); return; }
+	EnsureSignalsDebugOverride();
+
+	Signals->CycleDebugSpeakingStyle();
+
+	const TCHAR* StyleStr = (Signals->DebugSpeakingStyle == EDebugSpeakingStyle::LowKey) ? TEXT("LowKey") : TEXT("Talk");
+	PushToast(FString::Printf(TEXT("SpeakingStyle: %s"), StyleStr));
 }
 
 void ACompanionCharacterBase::UserEnergyUp()
@@ -214,9 +232,12 @@ void ACompanionCharacterBase::ResetSignals()
 
 	Signals->DebugUserTalking = false;
 	Signals->DebugUserEnergy = 0.0f;
+
 	Signals->DebugAITalking = false;
 	Signals->DebugAIEnergy = 0.0f;
+
 	Signals->DebugMode = EInteractionMode::Voice;
+	Signals->DebugSpeakingStyle = EDebugSpeakingStyle::Talk;
 
 	PushToast(TEXT("Signals reset ✅"));
 }
@@ -243,8 +264,11 @@ void ACompanionCharacterBase::DrawDebugHUD()
 		Signals->DebugAITalking ? 1 : 0, Signals->DebugAIEnergy));
 
 	const TCHAR* ModeStr = (Signals->InteractionMode == EInteractionMode::Voice) ? TEXT("Voice") : TEXT("Typed");
-	PushHUDLine(9203, FString::Printf(TEXT("Mode=%s  DebugOverride=%d  KeysBound=%d"),
-		ModeStr, Signals->bDebugOverride ? 1 : 0, bKeysBound ? 1 : 0));
+
+	const TCHAR* StyleStr = (Signals->SpeakingStyle == EDebugSpeakingStyle::LowKey) ? TEXT("LowKey") : TEXT("Talk");
+
+	PushHUDLine(9203, FString::Printf(TEXT("Mode=%s  Style=%s  DebugOverride=%d  KeysBound=%d"),
+		ModeStr, StyleStr, Signals->bDebugOverride ? 1 : 0, bKeysBound ? 1 : 0));
 }
 
 void ACompanionCharacterBase::PushHUDLine(int32 Key, const FString& Msg) const
