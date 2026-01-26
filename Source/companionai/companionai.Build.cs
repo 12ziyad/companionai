@@ -1,4 +1,4 @@
-using UnrealBuildTool;
+﻿using UnrealBuildTool;
 
 public class companionai : ModuleRules
 {
@@ -9,7 +9,10 @@ public class companionai : ModuleRules
         PublicDependencyModuleNames.AddRange(new string[]
         {
             "Core", "CoreUObject", "Engine", "InputCore",
-            "UMG", "Slate", "SlateCore"
+            "UMG", "Slate", "SlateCore",
+
+            // ✅ Needed for Cloudflare/OpenAI calls
+            "HTTP", "Json", "JsonUtilities"
         });
 
         PrivateDependencyModuleNames.AddRange(new string[] { });

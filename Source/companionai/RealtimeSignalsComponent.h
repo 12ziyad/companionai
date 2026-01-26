@@ -82,4 +82,20 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Signals|Debug")
 	void CycleDebugSpeakingStyle();
+
+	// ===== Runtime setters (for Flow / AI) =====
+	UFUNCTION(BlueprintCallable, Category = "Signals|Runtime")
+	void UseRuntimeSignals(bool bEnableRuntime);
+
+	UFUNCTION(BlueprintCallable, Category = "Signals|Runtime")
+	void SetInteractionModeRuntime(EInteractionMode Mode);
+
+	UFUNCTION(BlueprintCallable, Category = "Signals|Runtime")
+	void SetUserTalkingRuntime(bool bTalking, float Energy01 = 0.5f);
+
+	UFUNCTION(BlueprintCallable, Category = "Signals|Runtime")
+	void SetAITalkingRuntime(bool bTalking, float Energy01 = 0.6f);
+
+	UFUNCTION(BlueprintCallable, Category = "Signals|Runtime")
+	void SetSpeakingStyleRuntime(EDebugSpeakingStyle Style);
 };

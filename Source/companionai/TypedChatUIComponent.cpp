@@ -162,8 +162,11 @@ void UTypedChatUIComponent::SubmitText(const FString& Msg)
 		FocusInput();
 	}
 
-	// Show message on bubble
+	// Show user msg on bubble (original behavior)
 	ShowHeadBubble(Clean);
+
+	// ✅ NEW: notify Flow/AI system
+	OnTypedMessageSubmitted.Broadcast(Clean);
 }
 
 void UTypedChatUIComponent::ShowHeadBubble(const FString& Msg)
@@ -198,5 +201,55 @@ void UTypedChatUIComponent::HideHeadBubble()
 	if (HeadBubbleComp)
 	{
 		HeadBubbleComp->SetVisibility(false, true);
+	}
+}
+
+void UTypedChatUIComponent::SetHeadBubbleVisible(bool bVisible)
+{
+	if (!HeadBubbleComp) CacheHeadBubbleComponent();
+	if (!HeadBubbleComp) return;
+
+	HeadBubbleComp->SetVisibility(bVisible, true);
+
+	if (!bVisible)
+	{
+		if (UWorld* World = GetWorld())
+		{
+			World->GetTimerManager().ClearTimer(BubbleHideTimer);
+		}
+	}
+}
+
+void UTypedChatUIComponent::SetHeadBubbleText(const FString& Msg, bool bRestartAutoHideTimer, float AutoHideOverrideSeconds)
+{
+	if (!HeadBubbleComp) CacheHeadBubbleComponent();
+	if (!HeadBubbleComp) return;
+
+	UUserWidget* BubbleWidget = Cast<UUserWidget>(HeadBubbleComp->GetUserWidgetObject());
+	if (!BubbleWidget) return;
+
+	UTextBlock* BubbleText = Cast<UTextBlock>(BubbleWidget->GetWidgetFromName(BubbleTextWidgetName));
+	if (!BubbleText) return;
+
+	BubbleText->SetText(FText::FromString(Msg));
+	HeadBubbleComp->SetVisibility(true, true);
+
+	if (!bRestartAutoHideTimer)
+	{
+		return; // streaming updates call this repeatedly without timer resets
+	}
+
+	const float HideAfter = (AutoHideOverrideSeconds > 0.f) ? AutoHideOverrideSeconds : BubbleAutoHideSeconds;
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(BubbleHideTimer);
+		World->GetTimerManager().SetTimer(
+			BubbleHideTimer,
+			this,
+			&UTypedChatUIComponent::HideHeadBubble,
+			HideAfter,
+			false
+		);
 	}
 }
