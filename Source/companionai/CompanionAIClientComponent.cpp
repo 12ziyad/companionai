@@ -7,9 +7,23 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 
+#include "Engine/Engine.h"          // GEngine (on-screen debug)
+#include "Misc/DateTime.h"
+#include "Misc/OutputDeviceNull.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogCompanionAI, Log, All);
+
 UCompanionAIClientComponent::UCompanionAIClientComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
+
+	// ✅ Default persona (edit anytime in BP details)
+	SystemPrompt =
+		TEXT("You are a cute, affectionate companion who feels alive.\n")
+		TEXT("You are NOT an assistant and you do NOT help with coding/tasks.\n")
+		TEXT("Keep replies short (max 4 lines). Natural, warm, human.\n")
+		TEXT("No long paragraphs. No bullet points. No lectures.\n")
+		TEXT("If user says hi/bye, respond like a real person would.\n");
 }
 
 void UCompanionAIClientComponent::SendTextToAI(const FString& UserText)
@@ -32,9 +46,63 @@ void UCompanionAIClientComponent::SendTextToAI(const FString& UserText)
 		return;
 	}
 
+	// ==========================
+	// Build FINAL text payload
+	// ==========================
+	FString FinalText = Clean;
+
+	if (bUseSystemPrompt)
+	{
+		const FString P = SystemPrompt;
+
+		if (bWrapAsChatFormat)
+		{
+			// "Chat-style" wrapper (often works better with worker/model)
+			FinalText =
+				FString::Printf(
+					TEXT("SYSTEM:\n%s\n\nUSER:\n%s\n\nASSISTANT:"),
+					*P,
+					*Clean
+				);
+		}
+		else
+		{
+			// Simple prepend into single text
+			FinalText =
+				FString::Printf(
+					TEXT("%s\n\nUser: %s\nCompanion:"),
+					*P,
+					*Clean
+				);
+		}
+	}
+
+	// ✅ Debug prints (on-screen + log)
+	UE_LOG(LogCompanionAI, Log, TEXT("SendTextToAI: UsePrompt=%d Wrap=%d"), bUseSystemPrompt ? 1 : 0, bWrapAsChatFormat ? 1 : 0);
+	UE_LOG(LogCompanionAI, Log, TEXT("FinalText (first 200 chars): %s"), *FinalText.Left(200));
+
+	if (bDebugPrintToScreen && GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(
+			-1,
+			DebugScreenSeconds,
+			FColor::Cyan,
+			FString::Printf(TEXT("AI SEND ✅ Prompt=%s  Wrap=%s"),
+				bUseSystemPrompt ? TEXT("ON") : TEXT("OFF"),
+				bWrapAsChatFormat ? TEXT("ON") : TEXT("OFF"))
+		);
+
+		GEngine->AddOnScreenDebugMessage(
+			-1,
+			DebugScreenSeconds,
+			FColor::Yellow,
+			FString::Printf(TEXT("FinalText preview: %s"), *FinalText.Left(120))
+		);
+	}
+
 	// Build JSON body: { "text": "..." }
 	TSharedPtr<FJsonObject> Root = MakeShared<FJsonObject>();
-	Root->SetStringField(TEXT("text"), Clean);
+	Root->SetStringField(TEXT("text"), FinalText);
 
 	FString Body;
 	{
@@ -44,7 +112,6 @@ void UCompanionAIClientComponent::SendTextToAI(const FString& UserText)
 
 	// Create request
 	FHttpModule& Http = FHttpModule::Get();
-
 	TSharedRef<IHttpRequest, ESPMode::ThreadSafe> Req = Http.CreateRequest();
 	ActiveRequest = Req;
 
@@ -54,7 +121,6 @@ void UCompanionAIClientComponent::SendTextToAI(const FString& UserText)
 	Req->SetContentAsString(Body);
 
 	Req->OnProcessRequestComplete().BindUObject(this, &UCompanionAIClientComponent::HandleResponse);
-
 	Req->SetTimeout(RequestTimeoutSeconds);
 
 	bRequestInFlight = true;
@@ -72,9 +138,7 @@ void UCompanionAIClientComponent::CancelCurrentRequest()
 {
 	if (ActiveRequest.IsValid())
 	{
-		// ✅ Track the exact request object being cancelled (raw address is reliable)
 		LastCancelledRequestRaw = ActiveRequest.Get();
-
 		ActiveRequest->CancelRequest();
 		ActiveRequest.Reset();
 	}
@@ -103,6 +167,8 @@ void UCompanionAIClientComponent::HandleResponse(FHttpRequestPtr Request, FHttpR
 	const int32 Code = Response->GetResponseCode();
 	const FString RespStr = Response->GetContentAsString();
 
+	UE_LOG(LogCompanionAI, Log, TEXT("HTTP Code=%d Resp(first 200)=%s"), Code, *RespStr.Left(200));
+
 	if (Code < 200 || Code >= 300)
 	{
 		const FString Err = FString::Printf(TEXT("HTTP %d: %s"), Code, *RespStr);
@@ -124,6 +190,17 @@ void UCompanionAIClientComponent::HandleResponse(FHttpRequestPtr Request, FHttpR
 	{
 		OnAIError.Broadcast(TEXT("AI replyText was empty."));
 		return;
+	}
+
+	// ✅ Extra debug
+	if (bDebugPrintToScreen && GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(
+			-1,
+			DebugScreenSeconds,
+			FColor::Green,
+			FString::Printf(TEXT("AI REPLY ✅ %s"), *Reply.Left(80))
+		);
 	}
 
 	OnAIReply.Broadcast(Reply);

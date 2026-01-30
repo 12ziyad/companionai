@@ -5,6 +5,8 @@
 #include "ConvBodyDirectorComponent.generated.h"
 
 class URealtimeSignalsComponent;
+class UAnimMontage;
+class UAnimInstance;
 
 UENUM(BlueprintType)
 enum class EConversationBodyState : uint8
@@ -22,6 +24,15 @@ enum class EBackchannelType : uint8
 	None UMETA(DisplayName = "None"),
 	Nod  UMETA(DisplayName = "Nod"),
 	Tilt UMETA(DisplayName = "Tilt")
+};
+
+// ✅ NEW: intensity tiers (simple 3 buckets)
+UENUM(BlueprintType)
+enum class EIntensityTier : uint8
+{
+	Low  UMETA(DisplayName = "Low"),
+	Mid  UMETA(DisplayName = "Mid"),
+	High UMETA(DisplayName = "High"),
 };
 
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
@@ -47,6 +58,13 @@ protected:
 
 	void UpdateSimpleNod(float DeltaTime, float UserEnergy);
 	float EvalNod01(float T01) const;
+
+	// ✅ NEW: gestures
+	EIntensityTier ComputeIntensityTier(float AIEnergy01) const;
+	void UpdateSpeakingGestures(float DeltaTime, float AIEnergy01);
+	bool TryPlayGestureFromTier(EIntensityTier Tier);
+	UAnimInstance* GetOwnerAnimInstance() const;
+	void ResetGestureSchedule();
 
 private:
 	UPROPERTY(Transient)
@@ -105,9 +123,13 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	EBackchannelType BackchannelType = EBackchannelType::None;
 
-	// ✅ NEW: speaking style selector for your bool blend in AnimGraph
+	// ✅ already in your code
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
 	bool bSpeakLowKey = false;
+
+	// ✅ NEW: for debug/UI if you want
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Body|Outputs")
+	EIntensityTier IntensityTier = EIntensityTier::Low;
 
 private:
 	// ===== Simple Listening Nod Tuning =====
@@ -143,4 +165,38 @@ private:
 	float NodDuration = 0.7f;
 	float NodAmpDeg = 4.f;
 	int32 NodCycles = 1;
+
+	// ===========================
+	// ✅ NEW: Gesture Scheduling
+	// ===========================
+	UPROPERTY(EditAnywhere, Category = "Body|Speaking|Intensity")
+	float TierLowMax = 0.35f;
+
+	UPROPERTY(EditAnywhere, Category = "Body|Speaking|Intensity")
+	float TierMidMax = 0.70f;
+
+	UPROPERTY(EditAnywhere, Category = "Body|Speaking|Gestures")
+	float GestureCooldownMin = 2.0f;
+
+	UPROPERTY(EditAnywhere, Category = "Body|Speaking|Gestures")
+	float GestureCooldownMax = 4.0f;
+
+	UPROPERTY(EditAnywhere, Category = "Body|Speaking|Gestures")
+	bool bAllowGesturesWhileSpeaking = true;
+
+	// Put Montages here later (Step 2)
+	UPROPERTY(EditAnywhere, Category = "Body|Speaking|Gestures")
+	TArray<TObjectPtr<UAnimMontage>> Gestures_Low;
+
+	UPROPERTY(EditAnywhere, Category = "Body|Speaking|Gestures")
+	TArray<TObjectPtr<UAnimMontage>> Gestures_Mid;
+
+	UPROPERTY(EditAnywhere, Category = "Body|Speaking|Gestures")
+	TArray<TObjectPtr<UAnimMontage>> Gestures_High;
+
+	float GestureTimer = 0.f;
+	float NextGestureAt = 9999.f;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimMontage> LastGesturePlayed = nullptr;
 };

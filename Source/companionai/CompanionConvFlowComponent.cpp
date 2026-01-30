@@ -9,7 +9,7 @@
 
 UCompanionConvFlowComponent::UCompanionConvFlowComponent()
 {
-	PrimaryComponentTick.bCanEverTick = false; // we run purely on events + timers
+	PrimaryComponentTick.bCanEverTick = false;
 }
 
 void UCompanionConvFlowComponent::BeginPlay()
@@ -46,12 +46,14 @@ void UCompanionConvFlowComponent::HandleTypedSubmit(const FString& Message)
 
 	// interruption rule: new human input cancels everything
 	StopStreaming();
+	CancelAISpeakingOff();
+	SetAISpeaking(false);
+
 	AIClient->CancelCurrentRequest();
 
 	ApplyTypedMode();
 	ApplyUserImpulse();
 
-	// bubble already shows user msg from TypedChatUI SubmitText()
 	AIClient->SendTextToAI(Message);
 }
 
@@ -90,7 +92,8 @@ void UCompanionConvFlowComponent::HandleAIReply(const FString& ReplyText)
 	CacheRefs();
 	if (!Signals || !TypedUI) return;
 
-	StartStreaming(ReplyText);
+	const FString CleanReply = EnforceReplyRules(ReplyText);
+	StartStreaming(CleanReply);
 }
 
 void UCompanionConvFlowComponent::HandleAIError(const FString& ErrorText)
@@ -99,15 +102,62 @@ void UCompanionConvFlowComponent::HandleAIError(const FString& ErrorText)
 	if (!TypedUI || !Signals) return;
 
 	StopStreaming();
+	CancelAISpeakingOff();
 	SetAISpeaking(false);
 
-	// show error on bubble (don’t spam hide timer each tick)
 	TypedUI->SetHeadBubbleText(FString::Printf(TEXT("⚠️ %s"), *ErrorText), true, 4.0f);
+}
+
+FString UCompanionConvFlowComponent::EnforceReplyRules(const FString& InText) const
+{
+	FString S = InText;
+	S.TrimStartAndEndInline();
+
+	// Normalize line breaks
+	S.ReplaceInline(TEXT("\r\n"), TEXT("\n"));
+	S.ReplaceInline(TEXT("\r"), TEXT("\n"));
+
+	// Split lines
+	TArray<FString> Lines;
+	S.ParseIntoArrayLines(Lines, false);
+
+	// Remove empty lines (optional: makes it cleaner)
+	TArray<FString> CleanLines;
+	for (FString L : Lines)
+	{
+		L.TrimStartAndEndInline();
+		if (!L.IsEmpty())
+		{
+			CleanLines.Add(L);
+		}
+	}
+
+	// Clamp to MaxReplyLines
+	const int32 MaxLines = FMath::Max(1, MaxReplyLines);
+	if (CleanLines.Num() > MaxLines)
+	{
+		CleanLines.SetNum(MaxLines);
+	}
+
+	// Rebuild
+	FString Out;
+	for (int32 i = 0; i < CleanLines.Num(); ++i)
+	{
+		Out += CleanLines[i];
+		if (i < CleanLines.Num() - 1)
+		{
+			Out += TEXT("\n");
+		}
+	}
+
+	Out.TrimStartAndEndInline();
+	return Out;
 }
 
 void UCompanionConvFlowComponent::StartStreaming(const FString& ReplyText)
 {
 	StopStreaming();
+	CancelAISpeakingOff();
 
 	FullReply = ReplyText;
 	StreamIndex = 0;
@@ -115,7 +165,6 @@ void UCompanionConvFlowComponent::StartStreaming(const FString& ReplyText)
 
 	SetAISpeaking(true);
 
-	// make sure bubble is visible and starts empty-ish
 	TypedUI->SetHeadBubbleVisible(true);
 	TypedUI->SetHeadBubbleText(TEXT(""), false);
 
@@ -149,11 +198,10 @@ void UCompanionConvFlowComponent::StreamStep()
 	if (!bStreaming || FullReply.IsEmpty() || !TypedUI || !Signals)
 	{
 		StopStreaming();
-		SetAISpeaking(false);
+		ScheduleAISpeakingOff();
 		return;
 	}
 
-	// chars per tick
 	const float CharsPerTickF = StreamCharsPerSecond * StreamTickInterval;
 	const int32 CharsPerTick = FMath::Max(1, FMath::RoundToInt(CharsPerTickF));
 
@@ -161,20 +209,47 @@ void UCompanionConvFlowComponent::StreamStep()
 
 	const FString Partial = FullReply.Left(StreamIndex);
 
-	// update bubble WITHOUT restarting hide timer every tick
 	TypedUI->SetHeadBubbleText(Partial, false);
 
 	// keep AI speaking while streaming
 	Signals->SetAITalkingRuntime(true, AIEnergyDuringStream);
 
-	// end
+	// finished streaming
 	if (StreamIndex >= FullReply.Len())
 	{
 		StopStreaming();
-		SetAISpeaking(false);
 
-		// now set final text + start hide timer
+		// final text + hide timer
 		TypedUI->SetHeadBubbleText(Partial, true, AIAutoHideSeconds);
+
+		// ✅ IMPORTANT: don't shut speaking instantly
+		ScheduleAISpeakingOff();
+	}
+}
+
+void UCompanionConvFlowComponent::ScheduleAISpeakingOff()
+{
+	CancelAISpeakingOff();
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(
+			AITailTimer,
+			[this]()
+			{
+				SetAISpeaking(false);
+			},
+			FMath::Max(0.01f, AITalkTailSeconds),
+			false
+		);
+	}
+}
+
+void UCompanionConvFlowComponent::CancelAISpeakingOff()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(AITailTimer);
 	}
 }
 

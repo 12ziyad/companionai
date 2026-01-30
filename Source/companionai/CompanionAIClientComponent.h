@@ -8,11 +8,6 @@
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FAIReplyReceived, const FString&, ReplyText);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FAIReplyError, const FString&, ErrorMessage);
 
-/**
- * Pure networking component:
- * Unreal -> Cloudflare Worker (/chat) -> returns { replyText: "..." }
- * No UI, no animation. Just fetch reply.
- */
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
 class COMPANIONAI_API UCompanionAIClientComponent : public UActorComponent
 {
@@ -21,12 +16,30 @@ class COMPANIONAI_API UCompanionAIClientComponent : public UActorComponent
 public:
 	UCompanionAIClientComponent();
 
-	// === Config ===
+	// === Endpoint ===
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "AI|Endpoint")
 	FString ChatEndpoint = TEXT("https://companionai-proxy.gpmai.workers.dev/chat");
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "AI|Endpoint")
 	float RequestTimeoutSeconds = 30.0f;
+
+	// === System Prompt / Persona ===
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Persona")
+	bool bUseSystemPrompt = true;
+
+	// If true: "SYSTEM: ... USER: ... ASSISTANT:" format
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Persona")
+	bool bWrapAsChatFormat = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Persona", meta = (MultiLine = "true"))
+	FString SystemPrompt;
+
+	// === Debug ===
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Debug")
+	bool bDebugPrintToScreen = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "AI|Debug")
+	float DebugScreenSeconds = 3.0f;
 
 	// === State ===
 	UPROPERTY(BlueprintReadOnly, Category = "AI|State")
@@ -48,8 +61,6 @@ public:
 
 private:
 	TSharedPtr<IHttpRequest, ESPMode::ThreadSafe> ActiveRequest;
-
-	// ✅ IMPORTANT: raw pointer tracking for cancelled request
 	void* LastCancelledRequestRaw = nullptr;
 
 	void HandleResponse(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bWasSuccessful);

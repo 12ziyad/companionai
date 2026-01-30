@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
@@ -39,6 +39,15 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow|Bubble")
 	float AIAutoHideSeconds = 6.0f;
 
+	// ✅ NEW: keep AI "talking" true a bit after streaming finishes
+	// (lets your speaking animation complete nicely)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow|Streaming")
+	float AITalkTailSeconds = 0.55f;
+
+	// ✅ NEW: enforce reply max lines (UI + behavior)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow|ReplyRules")
+	int32 MaxReplyLines = 4;
+
 private:
 	UPROPERTY(Transient) TObjectPtr<UTypedChatUIComponent> TypedUI = nullptr;
 	UPROPERTY(Transient) TObjectPtr<URealtimeSignalsComponent> Signals = nullptr;
@@ -46,6 +55,9 @@ private:
 
 	FTimerHandle UserImpulseTimer;
 	FTimerHandle StreamTimer;
+
+	// ✅ NEW: tail stop timer
+	FTimerHandle AITailTimer;
 
 	FString FullReply;
 	int32 StreamIndex = 0;
@@ -74,4 +86,9 @@ private:
 	void ApplyUserImpulse();
 	void EndUserImpulse();
 	void SetAISpeaking(bool bOn);
+
+	// ✅ NEW helpers
+	FString EnforceReplyRules(const FString& InText) const;
+	void ScheduleAISpeakingOff();
+	void CancelAISpeakingOff();
 };

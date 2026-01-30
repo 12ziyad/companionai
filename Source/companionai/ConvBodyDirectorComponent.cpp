@@ -1,5 +1,11 @@
 ﻿#include "ConvBodyDirectorComponent.h"
 #include "RealtimeSignalsComponent.h"
+
+#include "GameFramework/Actor.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+
 #include "Math/UnrealMathUtility.h"
 
 UConvBodyDirectorComponent::UConvBodyDirectorComponent()
@@ -15,6 +21,8 @@ void UConvBodyDirectorComponent::BeginPlay()
 
 	NextWait = FMath::FRandRange(WaitMin, WaitMax);
 	WaitTimer = 0.f;
+
+	ResetGestureSchedule();
 }
 
 void UConvBodyDirectorComponent::CacheSignals()
@@ -49,8 +57,11 @@ void UConvBodyDirectorComponent::UpdateStateMachine(float DeltaTime)
 	const bool bAITalking = Signals->bAITalking;
 	const float AIEnergy = FMath::Clamp(Signals->AIEnergy, 0.f, 1.f);
 
-	// ✅ read speaking style (Talk vs LowKey)
+	// ✅ speaking style selector (Talk vs LowKey)
 	bSpeakLowKey = (Signals->SpeakingStyle == EDebugSpeakingStyle::LowKey);
+
+	// ✅ intensity tier derived from AIEnergy
+	IntensityTier = ComputeIntensityTier(AIEnergy);
 
 	// 🛑 Global: user talking always wins
 	if (bUserTalking)
@@ -108,6 +119,9 @@ void UConvBodyDirectorComponent::UpdateStateMachine(float DeltaTime)
 			const float Phase = StateTimer * HeadCadenceSpeed;
 			HeadPitchDeg = FMath::Sin(Phase) * (HeadCadenceAmp * 10.f);
 			HeadYawDeg = FMath::Sin(Phase * 0.85f + 1.3f) * (HeadCadenceAmp * 8.f);
+
+			// ✅ NEW: gesture scheduler while speaking
+			UpdateSpeakingGestures(DeltaTime, AIEnergy);
 		}
 		break;
 
@@ -298,6 +312,8 @@ void UConvBodyDirectorComponent::EnterSpeaking()
 	State = EConversationBodyState::Speaking;
 	StateTimer = 0.f;
 	BackchannelType = EBackchannelType::None;
+
+	ResetGestureSchedule();
 }
 
 void UConvBodyDirectorComponent::EnterRecover()
@@ -305,6 +321,8 @@ void UConvBodyDirectorComponent::EnterRecover()
 	State = EConversationBodyState::Recover;
 	StateTimer = 0.f;
 	BackchannelType = EBackchannelType::None;
+
+	ResetGestureSchedule();
 }
 
 void UConvBodyDirectorComponent::EnterIdle()
@@ -312,4 +330,118 @@ void UConvBodyDirectorComponent::EnterIdle()
 	State = EConversationBodyState::Idle;
 	StateTimer = 0.f;
 	BackchannelType = EBackchannelType::None;
+
+	ResetGestureSchedule();
+}
+
+// ============================
+// ✅ NEW: Intensity + Gestures
+// ============================
+
+EIntensityTier UConvBodyDirectorComponent::ComputeIntensityTier(float AIEnergy01) const
+{
+	if (AIEnergy01 < TierLowMax) return EIntensityTier::Low;
+	if (AIEnergy01 < TierMidMax) return EIntensityTier::Mid;
+	return EIntensityTier::High;
+}
+
+void UConvBodyDirectorComponent::ResetGestureSchedule()
+{
+	GestureTimer = 0.f;
+	NextGestureAt = FMath::FRandRange(GestureCooldownMin, GestureCooldownMax);
+	LastGesturePlayed = nullptr;
+}
+
+UAnimInstance* UConvBodyDirectorComponent::GetOwnerAnimInstance() const
+{
+	if (!GetOwner()) return nullptr;
+
+	USkeletalMeshComponent* Skel = GetOwner()->FindComponentByClass<USkeletalMeshComponent>();
+	if (!Skel) return nullptr;
+
+	return Skel->GetAnimInstance();
+}
+
+void UConvBodyDirectorComponent::UpdateSpeakingGestures(float DeltaTime, float AIEnergy01)
+{
+	if (!bAllowGesturesWhileSpeaking)
+	{
+		return;
+	}
+
+	// No montages assigned yet? then just do nothing (still compiles)
+	if (Gestures_Low.Num() == 0 && Gestures_Mid.Num() == 0 && Gestures_High.Num() == 0)
+	{
+		return;
+	}
+
+	UAnimInstance* AnimInst = GetOwnerAnimInstance();
+	if (!AnimInst)
+	{
+		return;
+	}
+
+	// If any montage already playing, don't spam
+	if (AnimInst->IsAnyMontagePlaying())
+	{
+		return;
+	}
+
+	GestureTimer += DeltaTime;
+
+	if (GestureTimer >= NextGestureAt)
+	{
+		const bool bPlayed = TryPlayGestureFromTier(ComputeIntensityTier(AIEnergy01));
+		ResetGestureSchedule();
+
+		// If none played (bucket empty), we still reset timer and try later
+		(void)bPlayed;
+	}
+}
+
+bool UConvBodyDirectorComponent::TryPlayGestureFromTier(EIntensityTier Tier)
+{
+	TArray<TObjectPtr<UAnimMontage>>* Bucket = nullptr;
+
+	switch (Tier)
+	{
+	case EIntensityTier::Low:  Bucket = (TArray<TObjectPtr<UAnimMontage>>*) & Gestures_Low;  break;
+	case EIntensityTier::Mid:  Bucket = (TArray<TObjectPtr<UAnimMontage>>*) & Gestures_Mid;  break;
+	case EIntensityTier::High: Bucket = (TArray<TObjectPtr<UAnimMontage>>*) & Gestures_High; break;
+	default: break;
+	}
+
+	if (!Bucket || Bucket->Num() == 0)
+	{
+		return false;
+	}
+
+	UAnimInstance* AnimInst = GetOwnerAnimInstance();
+	if (!AnimInst)
+	{
+		return false;
+	}
+
+	// Simple random pick (avoid repeating last one if possible)
+	const int32 N = Bucket->Num();
+	int32 Pick = FMath::RandRange(0, N - 1);
+
+	if (N >= 2 && (*Bucket)[Pick] == LastGesturePlayed)
+	{
+		Pick = (Pick + 1) % N;
+	}
+
+	UAnimMontage* Montage = (*Bucket)[Pick].Get();
+	if (!Montage)
+	{
+		return false;
+	}
+
+	const float PlayRate = 1.0f;
+	const float StartPos = 0.f;
+
+	AnimInst->Montage_Play(Montage, PlayRate, EMontagePlayReturnType::MontageLength, StartPos, true);
+	LastGesturePlayed = Montage;
+
+	return true;
 }
