@@ -52,6 +52,7 @@ public:
 	EDebugSpeakingStyle SpeakingStyle = EDebugSpeakingStyle::Talk;
 
 	// ===== Debug Override =====
+	// NOTE: Keep true while tuning, but runtime systems will turn it OFF using UseRuntimeSignals(true)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Signals|Debug")
 	bool bDebugOverride = true;
 
@@ -73,7 +74,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Signals|Debug")
 	EDebugSpeakingStyle DebugSpeakingStyle = EDebugSpeakingStyle::Talk;
 
-	// ===== Debug helper functions (optional) =====
+	// ===== Debug helper functions =====
 	UFUNCTION(BlueprintCallable, Category = "Signals|Debug")
 	void ToggleDebugUserTalking();
 
@@ -83,7 +84,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Signals|Debug")
 	void CycleDebugSpeakingStyle();
 
-	// ===== Runtime setters (for Flow / AI) =====
+	// ===== Runtime setters (Flow / AI uses these) =====
 	UFUNCTION(BlueprintCallable, Category = "Signals|Runtime")
 	void UseRuntimeSignals(bool bEnableRuntime);
 
@@ -98,4 +99,11 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Signals|Runtime")
 	void SetSpeakingStyleRuntime(EDebugSpeakingStyle Style);
+
+	// ===== Tiny helpers for convenience (optional) =====
+	UFUNCTION(BlueprintPure, Category = "Signals")
+	bool IsUserTalking() const { return bUserTalking; }
+
+	UFUNCTION(BlueprintPure, Category = "Signals")
+	bool IsAITalking() const { return bAITalking; }
 };

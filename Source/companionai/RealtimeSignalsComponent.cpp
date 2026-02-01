@@ -57,14 +57,9 @@ void URealtimeSignalsComponent::CycleDebugSpeakingStyle()
 {
 	bDebugOverride = true;
 
-	if (DebugSpeakingStyle == EDebugSpeakingStyle::Talk)
-	{
-		DebugSpeakingStyle = EDebugSpeakingStyle::LowKey;
-	}
-	else
-	{
-		DebugSpeakingStyle = EDebugSpeakingStyle::Talk;
-	}
+	DebugSpeakingStyle = (DebugSpeakingStyle == EDebugSpeakingStyle::Talk)
+		? EDebugSpeakingStyle::LowKey
+		: EDebugSpeakingStyle::Talk;
 }
 
 // ===============================
