@@ -2,11 +2,13 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "CompanionAIIntentTypes.h"
 #include "CompanionConvFlowComponent.generated.h"
 
 class UTypedChatUIComponent;
 class URealtimeSignalsComponent;
 class UCompanionAIClientComponent;
+class UGoldenActionDirectorComponent;
 
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
 class COMPANIONAI_API UCompanionConvFlowComponent : public UActorComponent
@@ -39,56 +41,63 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow|Bubble")
 	float AIAutoHideSeconds = 6.0f;
 
-	// ✅ NEW: keep AI "talking" true a bit after streaming finishes
-	// (lets your speaking animation complete nicely)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow|Streaming")
 	float AITalkTailSeconds = 0.55f;
 
-	// ✅ NEW: enforce reply max lines (UI + behavior)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow|ReplyRules")
 	int32 MaxReplyLines = 4;
+
+	// Debug logs in Output Log
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow|Debug")
+	bool bDebugLogs = true;
 
 private:
 	UPROPERTY(Transient) TObjectPtr<UTypedChatUIComponent> TypedUI = nullptr;
 	UPROPERTY(Transient) TObjectPtr<URealtimeSignalsComponent> Signals = nullptr;
 	UPROPERTY(Transient) TObjectPtr<UCompanionAIClientComponent> AIClient = nullptr;
+	UPROPERTY(Transient) TObjectPtr<UGoldenActionDirectorComponent> GoldenDirector = nullptr;
 
 	FTimerHandle UserImpulseTimer;
 	FTimerHandle StreamTimer;
-
-	// ✅ NEW: tail stop timer
 	FTimerHandle AITailTimer;
 
 	FString FullReply;
 	int32 StreamIndex = 0;
 	bool bStreaming = false;
 
+	FAIIntentEnvelope LastEnvelope;
+
 private:
-	// typed submit
 	UFUNCTION()
 	void HandleTypedSubmit(const FString& Message);
 
-	// ai callbacks
 	UFUNCTION()
 	void HandleAIReply(const FString& ReplyText);
 
 	UFUNCTION()
 	void HandleAIError(const FString& ErrorText);
 
-	// streaming
 	void StartStreaming(const FString& ReplyText);
 	void StopStreaming();
 	void StreamStep();
 
-	// helpers
 	void CacheRefs();
 	void ApplyTypedMode();
 	void ApplyUserImpulse();
 	void EndUserImpulse();
 	void SetAISpeaking(bool bOn);
 
-	// ✅ NEW helpers
 	FString EnforceReplyRules(const FString& InText) const;
 	void ScheduleAISpeakingOff();
 	void CancelAISpeakingOff();
+
+	// === JSON Envelope Parsing (robust) ===
+	static bool TryParseEnvelope(const FString& InText, FAIIntentEnvelope& OutEnv, FString& OutDisplayTextFallback);
+
+	static ECompanionIntent ParseIntent(const FString& S);
+	static ECompanionEmotion ParseEmotion(const FString& S);
+
+	// Robust helpers
+	static FString StripCodeFences(const FString& In);
+	static bool ExtractFirstJsonObject(const FString& In, FString& OutJson);
 };

@@ -1,4 +1,6 @@
-﻿#include "CompanionAIClientComponent.h"
+﻿// CompanionAIClientComponent.cpp (FULL FILE)
+
+#include "CompanionAIClientComponent.h"
 
 #include "HttpModule.h"
 #include "Interfaces/IHttpResponse.h"
@@ -7,8 +9,7 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 
-#include "Engine/Engine.h"          // GEngine (on-screen debug)
-#include "Misc/DateTime.h"
+#include "Engine/Engine.h" // GEngine on-screen debug
 #include "Misc/OutputDeviceNull.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogCompanionAI, Log, All);
@@ -17,13 +18,23 @@ UCompanionAIClientComponent::UCompanionAIClientComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
 
-	// ✅ Default persona (edit anytime in BP details)
+	// ✅ Default persona prompt (JSON envelope ONLY)
 	SystemPrompt =
-		TEXT("You are a cute, affectionate companion who feels alive.\n")
-		TEXT("You are NOT an assistant and you do NOT help with coding/tasks.\n")
-		TEXT("Keep replies short (max 4 lines). Natural, warm, human.\n")
-		TEXT("No long paragraphs. No bullet points. No lectures.\n")
-		TEXT("If user says hi/bye, respond like a real person would.\n");
+		TEXT("You are a real human-like companion.\n")
+		TEXT("Return ONLY ONE JSON object. No markdown. No extra text. No code fences.\n")
+		TEXT("You MUST follow this schema exactly:\n")
+		TEXT("{\n")
+		TEXT("  \"displayText\": \"string (max 4 lines)\",\n")
+		TEXT("  \"intent\": \"greet|bye|agree|disagree|confused|excited|sad|funny|thanks|apology|question|none\",\n")
+		TEXT("  \"emotion\": \"neutral|happy|calm|shy|sad|angry|surprised|playful\",\n")
+		TEXT("  \"intensity\": 0.0,\n")
+		TEXT("  \"actions\": [ { \"tag\": \"WaveSmall|TalkLoop_Generic|Laugh|Cry|Angry|PointRight\", \"strength\": 0.0 } ]\n")
+		TEXT("}\n")
+		TEXT("Rules:\n")
+		TEXT("- Always include intent.\n")
+		TEXT("- If the user greets in any way -> intent=greet and include actions with tag WaveSmall.\n")
+		TEXT("- If the user says bye in any way -> intent=bye and include actions with tag WaveSmall.\n")
+		TEXT("- Keep actions minimal (0-2).\n");
 }
 
 void UCompanionAIClientComponent::SendTextToAI(const FString& UserText)
@@ -57,7 +68,7 @@ void UCompanionAIClientComponent::SendTextToAI(const FString& UserText)
 
 		if (bWrapAsChatFormat)
 		{
-			// "Chat-style" wrapper (often works better with worker/model)
+			// Chat-style wrapper
 			FinalText =
 				FString::Printf(
 					TEXT("SYSTEM:\n%s\n\nUSER:\n%s\n\nASSISTANT:"),
@@ -67,7 +78,7 @@ void UCompanionAIClientComponent::SendTextToAI(const FString& UserText)
 		}
 		else
 		{
-			// Simple prepend into single text
+			// Simple prepend
 			FinalText =
 				FString::Printf(
 					TEXT("%s\n\nUser: %s\nCompanion:"),
@@ -78,8 +89,11 @@ void UCompanionAIClientComponent::SendTextToAI(const FString& UserText)
 	}
 
 	// ✅ Debug prints (on-screen + log)
-	UE_LOG(LogCompanionAI, Log, TEXT("SendTextToAI: UsePrompt=%d Wrap=%d"), bUseSystemPrompt ? 1 : 0, bWrapAsChatFormat ? 1 : 0);
-	UE_LOG(LogCompanionAI, Log, TEXT("FinalText (first 200 chars): %s"), *FinalText.Left(200));
+	UE_LOG(LogCompanionAI, Log, TEXT("SendTextToAI: UsePrompt=%d Wrap=%d"),
+		bUseSystemPrompt ? 1 : 0,
+		bWrapAsChatFormat ? 1 : 0);
+
+	UE_LOG(LogCompanionAI, Log, TEXT("FinalText preview: %s"), *FinalText.Left(200));
 
 	if (bDebugPrintToScreen && GEngine)
 	{
@@ -87,7 +101,7 @@ void UCompanionAIClientComponent::SendTextToAI(const FString& UserText)
 			-1,
 			DebugScreenSeconds,
 			FColor::Cyan,
-			FString::Printf(TEXT("AI SEND ✅ Prompt=%s  Wrap=%s"),
+			FString::Printf(TEXT("AI SEND ✅ Prompt=%s Wrap=%s"),
 				bUseSystemPrompt ? TEXT("ON") : TEXT("OFF"),
 				bWrapAsChatFormat ? TEXT("ON") : TEXT("OFF"))
 		);
@@ -96,7 +110,7 @@ void UCompanionAIClientComponent::SendTextToAI(const FString& UserText)
 			-1,
 			DebugScreenSeconds,
 			FColor::Yellow,
-			FString::Printf(TEXT("FinalText preview: %s"), *FinalText.Left(120))
+			FString::Printf(TEXT("Payload preview: %s"), *FinalText.Left(120))
 		);
 	}
 
@@ -138,7 +152,9 @@ void UCompanionAIClientComponent::CancelCurrentRequest()
 {
 	if (ActiveRequest.IsValid())
 	{
+		// Track cancelled request so callback can be ignored safely
 		LastCancelledRequestRaw = ActiveRequest.Get();
+
 		ActiveRequest->CancelRequest();
 		ActiveRequest.Reset();
 	}

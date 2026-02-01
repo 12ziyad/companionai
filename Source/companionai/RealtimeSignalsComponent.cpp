@@ -26,6 +26,8 @@ void URealtimeSignalsComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 
 		InteractionMode = DebugMode;
 		SpeakingStyle = DebugSpeakingStyle;
+
+		ProceduralSuppressAlpha = FMath::Clamp(DebugProceduralSuppress, 0.f, 1.f);
 	}
 }
 
@@ -34,7 +36,6 @@ void URealtimeSignalsComponent::ToggleDebugUserTalking()
 	bDebugOverride = true;
 	DebugUserTalking = !DebugUserTalking;
 
-	// User talking wins → AI stops
 	if (DebugUserTalking)
 	{
 		DebugAITalking = false;
@@ -46,7 +47,6 @@ void URealtimeSignalsComponent::ToggleDebugAITalking()
 	bDebugOverride = true;
 	DebugAITalking = !DebugAITalking;
 
-	// AI talking → User stops
 	if (DebugAITalking)
 	{
 		DebugUserTalking = false;
@@ -68,7 +68,6 @@ void URealtimeSignalsComponent::CycleDebugSpeakingStyle()
 
 void URealtimeSignalsComponent::UseRuntimeSignals(bool bEnableRuntime)
 {
-	// Enable runtime → disable debug override so it won't stomp values
 	bDebugOverride = !bEnableRuntime;
 }
 
@@ -82,7 +81,6 @@ void URealtimeSignalsComponent::SetUserTalkingRuntime(bool bTalking, float Energ
 	bUserTalking = bTalking;
 	UserEnergy = FMath::Clamp(Energy01, 0.f, 1.f);
 
-	// User talking wins → AI stops
 	if (bTalking)
 	{
 		bAITalking = false;
@@ -95,7 +93,6 @@ void URealtimeSignalsComponent::SetAITalkingRuntime(bool bTalking, float Energy0
 	bAITalking = bTalking;
 	AIEnergy = FMath::Clamp(Energy01, 0.f, 1.f);
 
-	// AI talking → User stops
 	if (bTalking)
 	{
 		bUserTalking = false;
@@ -106,4 +103,9 @@ void URealtimeSignalsComponent::SetAITalkingRuntime(bool bTalking, float Energy0
 void URealtimeSignalsComponent::SetSpeakingStyleRuntime(EDebugSpeakingStyle Style)
 {
 	SpeakingStyle = Style;
+}
+
+void URealtimeSignalsComponent::SetProceduralSuppression(float Alpha01)
+{
+	ProceduralSuppressAlpha = FMath::Clamp(Alpha01, 0.f, 1.f);
 }

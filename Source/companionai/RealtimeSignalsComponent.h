@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
@@ -51,8 +51,11 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Signals")
 	EDebugSpeakingStyle SpeakingStyle = EDebugSpeakingStyle::Talk;
 
+	// ✅ NEW: procedural suppression (AnimBP reads this)
+	UPROPERTY(BlueprintReadOnly, Category = "Signals|Procedural", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float ProceduralSuppressAlpha = 0.0f; // 0 = normal, 1 = fully suppressed
+
 	// ===== Debug Override =====
-	// NOTE: Keep true while tuning, but runtime systems will turn it OFF using UseRuntimeSignals(true)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Signals|Debug")
 	bool bDebugOverride = true;
 
@@ -73,6 +76,10 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Signals|Debug")
 	EDebugSpeakingStyle DebugSpeakingStyle = EDebugSpeakingStyle::Talk;
+
+	// ✅ NEW debug knob
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Signals|Debug", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float DebugProceduralSuppress = 0.0f;
 
 	// ===== Debug helper functions =====
 	UFUNCTION(BlueprintCallable, Category = "Signals|Debug")
@@ -100,7 +107,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Signals|Runtime")
 	void SetSpeakingStyleRuntime(EDebugSpeakingStyle Style);
 
-	// ===== Tiny helpers for convenience (optional) =====
+	// ✅ NEW: runtime control for suppression
+	UFUNCTION(BlueprintCallable, Category = "Signals|Runtime")
+	void SetProceduralSuppression(float Alpha01);
+
+	// ===== Tiny helpers =====
 	UFUNCTION(BlueprintPure, Category = "Signals")
 	bool IsUserTalking() const { return bUserTalking; }
 

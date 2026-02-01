@@ -1,13 +1,19 @@
-#pragma once
+﻿#pragma once
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
-#include "CompanionActionLibrary.h"
-#include "GoldenActionDirectorComponent.generated.h"
 
-class URealtimeSignalsComponent;
+// ✅ Put normal includes BEFORE generated.h
+#include "CompanionActionLibrary.h"
+#include "CompanionAIIntentTypes.h"
+
+#include "GoldenActionDirectorComponent.generated.h"  // ✅ MUST BE LAST include
+
 class USkeletalMeshComponent;
 class UAnimInstance;
+class UAnimMontage;
+class UAnimSequenceBase;
+
 
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
 class COMPANIONAI_API UGoldenActionDirectorComponent : public UActorComponent
@@ -19,83 +25,100 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
-	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 public:
-	// =========================
-	// SET IN BP (IMPORTANT)
-	// =========================
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Golden|Library")
+	// ✅ This is what your ConvFlow calls:
+	// GoldenDirector->RequestActionsFromAI(Env);
+	UFUNCTION(BlueprintCallable, Category = "Golden|AI")
+	void RequestActionsFromAI(const FAIIntentEnvelope& Env);
+
+	// ✅ Your ConvFlow calls this on user interruption:
+	// GoldenDirector->ClearRequestedActions();
+	UFUNCTION(BlueprintCallable, Category = "Golden|AI")
+	void ClearRequestedActions();
+
+private:
+	// --- Setup ---
+	UPROPERTY(EditAnywhere, Category = "Golden|Library")
 	TObjectPtr<UCompanionActionLibrary> ActionLibrary = nullptr;
 
-	// Slot name used by Dynamic Montages
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Golden|Anim")
+	UPROPERTY(EditAnywhere, Category = "Golden|Anim")
 	FName SlotName = TEXT("DefaultSlot");
 
-	// How often director "thinks"
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Golden|Timing")
-	float ThinkInterval = 0.25f;
+	UPROPERTY(EditAnywhere, Category = "Golden|Anim")
+	FName BodyMeshComponentName = TEXT("Mesh");
 
-	// Random reaction chances per state
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Golden|Chances")
-	float IdleReactionChancePerThink = 0.03f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Golden|Chances")
-	float ListeningReactionChancePerThink = 0.06f;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Golden|Chances")
-	float SpeakingReactionChancePerThink = 0.04f;
-
-	// Global cooldown so it doesn't spam
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Golden|Timing")
-	float CooldownGlobalSeconds = 1.5f;
-
-	// Dynamic montage settings
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Golden|Anim")
+	UPROPERTY(EditAnywhere, Category = "Golden|Anim")
 	float OneShotBlendIn = 0.08f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Golden|Anim")
+	UPROPERTY(EditAnywhere, Category = "Golden|Anim")
 	float OneShotBlendOut = 0.10f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Golden|Anim")
+	UPROPERTY(EditAnywhere, Category = "Golden|Anim")
 	float OneShotPlayRate = 1.0f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Golden|Anim")
+	UPROPERTY(EditAnywhere, Category = "Golden|Anim")
 	int32 OneShotLoopCount = 1;
 
-	// Debug text on screen
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Golden|Debug")
+	// --- Chances ---
+	UPROPERTY(EditAnywhere, Category = "Golden|Chances", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float GreetChance = 0.55f;
+
+	UPROPERTY(EditAnywhere, Category = "Golden|Chances", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float LaughChance = 0.30f;
+
+	// --- Cooldowns ---
+	UPROPERTY(EditAnywhere, Category = "Golden|Cooldowns", meta = (ClampMin = "0.0"))
+	float GreetCooldownSeconds = 10.0f;
+
+	UPROPERTY(EditAnywhere, Category = "Golden|Cooldowns", meta = (ClampMin = "0.0"))
+	float LaughCooldownSeconds = 8.0f;
+
+	// --- Thresholds ---
+	UPROPERTY(EditAnywhere, Category = "Golden|Thresholds", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float MinActionStrengthToPlay = 0.65f;
+
+	UPROPERTY(EditAnywhere, Category = "Golden|Thresholds", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float MinIntensityToPlay = 0.55f;
+
+	// --- Debug ---
+	UPROPERTY(EditAnywhere, Category = "Golden|Debug")
 	bool bDebug = true;
 
-private:
-	UPROPERTY()
-	URealtimeSignalsComponent* Signals = nullptr;
+	// Internal cache
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> CachedMesh = nullptr;
 
-	UPROPERTY()
-	USkeletalMeshComponent* SkelMesh = nullptr;
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimInstance> CachedAnimInstance = nullptr;
 
-	UPROPERTY()
-	UAnimInstance* AnimInst = nullptr;
+	// Cooldown tracker
+	TMap<FName, float> TagNextAllowedTime;
 
-	float ThinkAccumulator = 0.0f;
-	float GlobalCooldownRemaining = 0.0f;
-
-	// cooldown per library entry index
-	TMap<int32, float> EntryCooldownRemaining;
+	// Anti-spam
+	FString LastDisplayText;
 
 private:
-	void CacheRefs();
-	void UpdateCooldowns(float DeltaTime);
+	void CacheMeshAndAnim();
 
-	void DirectorThink();
+	// Play
+	void TryPlayTag(FName Tag);
 
-	ECompanionActionGroup GetCurrentGroup() const;
-	float GetChanceForGroup(ECompanionActionGroup Group) const;
+	// Choose tag STRICTLY
+	FName ChooseTagFromEnvelope(const FAIIntentEnvelope& Env) const;
 
-	bool TryPlayRandomAction(ECompanionActionGroup Group);
-	int32 PickWeightedIndex(const TArray<int32>& Candidates) const;
+	// Cooldowns
+	bool IsAllowedByCooldown(FName Tag, float CooldownSeconds) const;
+	void SetCooldown(FName Tag, float CooldownSeconds);
 
-	bool PlayOneShot(UAnimSequenceBase* Anim);
+	// Read ActionLibrary.Actions (reflection-based, safe)
+	bool ResolveActionsForTag(
+		FName DesiredTag,
+		TArray<UObject*>& OutAnimObjs,
+		TArray<float>& OutWeights,
+		TArray<float>& OutCooldowns
+	) const;
 
+	// Debug helper
 	void DebugPrint(const FString& Msg) const;
 };

@@ -1,216 +1,355 @@
 ﻿#include "GoldenActionDirectorComponent.h"
 
+#include "Engine/Engine.h"
 #include "GameFramework/Actor.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimInstance.h"
+#include "Animation/AnimSequenceBase.h"
 #include "Animation/AnimMontage.h"
-#include "Engine/Engine.h"
-
-#include "RealtimeSignalsComponent.h"
 
 UGoldenActionDirectorComponent::UGoldenActionDirectorComponent()
 {
-	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.bCanEverTick = false;
 }
 
 void UGoldenActionDirectorComponent::BeginPlay()
 {
 	Super::BeginPlay();
-	CacheRefs();
+	CacheMeshAndAnim();
 }
 
-void UGoldenActionDirectorComponent::CacheRefs()
+void UGoldenActionDirectorComponent::ClearRequestedActions()
 {
-	if (!GetOwner()) return;
-
-	Signals = GetOwner()->FindComponentByClass<URealtimeSignalsComponent>();
-
-	// First skeletal mesh on owner (your screenshot shows Mesh(CharacterMesh0))
-	SkelMesh = GetOwner()->FindComponentByClass<USkeletalMeshComponent>();
-	if (SkelMesh)
-	{
-		AnimInst = SkelMesh->GetAnimInstance();
-	}
+	// We don't keep a queue; we just clear anti-spam memory
+	LastDisplayText.Empty();
+	DebugPrint(TEXT("ClearRequestedActions()"));
 }
 
-void UGoldenActionDirectorComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+void UGoldenActionDirectorComponent::RequestActionsFromAI(const FAIIntentEnvelope& Env)
 {
-	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	CacheMeshAndAnim();
 
-	if (!Signals || !SkelMesh)
+	if (!CachedAnimInstance)
 	{
-		CacheRefs();
+		DebugPrint(TEXT("RequestActionsFromAI: Missing AnimInstance"));
+		return;
 	}
 
-	// AnimInst can become valid later (after anim BP initializes)
-	if (SkelMesh && !AnimInst)
+	if (!ActionLibrary)
 	{
-		AnimInst = SkelMesh->GetAnimInstance();
+		DebugPrint(TEXT("RequestActionsFromAI: Missing ActionLibrary (assign it in Details panel)"));
+		return;
 	}
 
-	UpdateCooldowns(DeltaTime);
-
-	ThinkAccumulator += DeltaTime;
-	if (ThinkAccumulator >= ThinkInterval)
+	// ✅ Anti-spam: same exact reply text shouldn't replay animations
+	if (!Env.DisplayText.IsEmpty() && Env.DisplayText == LastDisplayText)
 	{
-		ThinkAccumulator = 0.0f;
-		DirectorThink();
+		DebugPrint(TEXT("RequestActionsFromAI: same DisplayText again -> skip anim"));
+		return;
 	}
+	LastDisplayText = Env.DisplayText;
+
+	// ✅ Intensity threshold
+	if (Env.Intensity < MinIntensityToPlay)
+	{
+		DebugPrint(FString::Printf(TEXT("RequestActionsFromAI: intensity %.2f < %.2f -> skip anim"),
+			Env.Intensity, MinIntensityToPlay));
+		return;
+	}
+
+	const FName Tag = ChooseTagFromEnvelope(Env);
+	if (Tag.IsNone())
+	{
+		DebugPrint(TEXT("RequestActionsFromAI: no tag chosen (text-only)"));
+		return;
+	}
+
+	TryPlayTag(Tag);
 }
 
-void UGoldenActionDirectorComponent::UpdateCooldowns(float DeltaTime)
+FName UGoldenActionDirectorComponent::ChooseTagFromEnvelope(const FAIIntentEnvelope& Env) const
 {
-	GlobalCooldownRemaining = FMath::Max(0.0f, GlobalCooldownRemaining - DeltaTime);
+	// ✅ 1) Respect explicit actions FIRST if strong enough
+	float BestStrength = 0.f;
+	FName BestTag = NAME_None;
 
-	for (auto& Pair : EntryCooldownRemaining)
+	for (const FAIActionCommand& Cmd : Env.Actions)
 	{
-		Pair.Value = FMath::Max(0.0f, Pair.Value - DeltaTime);
-	}
-}
+		if (Cmd.Tag.IsNone()) continue;
 
-ECompanionActionGroup UGoldenActionDirectorComponent::GetCurrentGroup() const
-{
-	if (!Signals) return ECompanionActionGroup::Idle;
-
-	// AI talking => speaking
-	if (Signals->bAITalking)
-	{
-		return ECompanionActionGroup::Speaking;
-	}
-
-	// User talking => listening
-	if (Signals->bUserTalking)
-	{
-		return ECompanionActionGroup::Listening;
-	}
-
-	return ECompanionActionGroup::Idle;
-}
-
-float UGoldenActionDirectorComponent::GetChanceForGroup(ECompanionActionGroup Group) const
-{
-	switch (Group)
-	{
-	case ECompanionActionGroup::Idle:      return IdleReactionChancePerThink;
-	case ECompanionActionGroup::Listening: return ListeningReactionChancePerThink;
-	case ECompanionActionGroup::Speaking:  return SpeakingReactionChancePerThink;
-	default: return 0.02f;
-	}
-}
-
-void UGoldenActionDirectorComponent::DirectorThink()
-{
-	if (!ActionLibrary || ActionLibrary->Actions.Num() == 0) return;
-	if (!AnimInst) return;
-
-	// global cooldown
-	if (GlobalCooldownRemaining > 0.0f) return;
-
-	const ECompanionActionGroup Group = GetCurrentGroup();
-	const float Chance = GetChanceForGroup(Group);
-
-	// roll
-	if (FMath::FRand() > Chance) return;
-
-	// IMPORTANT: play actions from CURRENT GROUP (Idle/Listening/Speaking)
-	const bool bPlayed = TryPlayRandomAction(Group);
-	if (bPlayed)
-	{
-		GlobalCooldownRemaining = CooldownGlobalSeconds;
-	}
-}
-
-bool UGoldenActionDirectorComponent::TryPlayRandomAction(ECompanionActionGroup Group)
-{
-	if (!ActionLibrary || !AnimInst) return false;
-
-	TArray<int32> Candidates;
-	Candidates.Reserve(ActionLibrary->Actions.Num());
-
-	for (int32 i = 0; i < ActionLibrary->Actions.Num(); ++i)
-	{
-		const FCompanionActionEntry& E = ActionLibrary->Actions[i];
-
-		if (E.Group != Group) continue;
-		if (E.Kind != ECompanionActionKind::OneShot) continue;
-		if (!E.Anim) continue;
-
-		const float* Cd = EntryCooldownRemaining.Find(i);
-		if (Cd && *Cd > 0.0f) continue;
-
-		Candidates.Add(i);
-	}
-
-	if (Candidates.Num() == 0) return false;
-
-	const int32 Pick = PickWeightedIndex(Candidates);
-	if (!ActionLibrary->Actions.IsValidIndex(Pick)) return false;
-
-	const FCompanionActionEntry& Entry = ActionLibrary->Actions[Pick];
-
-	if (PlayOneShot(Entry.Anim))
-	{
-		EntryCooldownRemaining.FindOrAdd(Pick) = FMath::Max(0.0f, Entry.CooldownSeconds);
-
-		DebugPrint(FString::Printf(TEXT("🎬 Golden: %s (%s)"),
-			*Entry.Tag.ToString(),
-			*UEnum::GetValueAsString(Group)));
-
-		return true;
-	}
-
-	return false;
-}
-
-int32 UGoldenActionDirectorComponent::PickWeightedIndex(const TArray<int32>& Candidates) const
-{
-	if (!ActionLibrary || Candidates.Num() == 0) return -1;
-
-	float Total = 0.0f;
-	for (int32 idx : Candidates)
-	{
-		Total += FMath::Max(0.001f, ActionLibrary->Actions[idx].Weight);
-	}
-
-	float R = FMath::FRandRange(0.0f, Total);
-
-	for (int32 idx : Candidates)
-	{
-		R -= FMath::Max(0.001f, ActionLibrary->Actions[idx].Weight);
-		if (R <= 0.0f)
+		const float Strength = FMath::Clamp(Cmd.Strength, 0.f, 1.f);
+		if (Strength > BestStrength)
 		{
-			return idx;
+			BestStrength = Strength;
+			BestTag = Cmd.Tag;
 		}
 	}
 
-	return Candidates.Last();
+	if (!BestTag.IsNone() && BestStrength >= MinActionStrengthToPlay)
+	{
+		// ✅ Whitelist only (prevents “wave for everything”)
+		if (BestTag == FName(TEXT("WaveSmall")) || BestTag == FName(TEXT("Laugh")))
+		{
+			return BestTag;
+		}
+	}
+
+	// ✅ 2) Otherwise map from intent/emotion (STRICT)
+	// Wave ONLY for greet
+	if (Env.Intent == ECompanionIntent::Greet)
+	{
+		if (FMath::FRand() <= GreetChance)
+			return FName(TEXT("WaveSmall"));
+		return NAME_None;
+	}
+
+	// Laugh ONLY for funny/playful vibe
+	const bool bFunnyIntent = (Env.Intent == ECompanionIntent::Funny);
+	const bool bPlayfulEmotion =
+		(Env.Emotion == ECompanionEmotion::Happy) ||
+		(Env.Emotion == ECompanionEmotion::Playful);
+
+	if (bFunnyIntent || bPlayfulEmotion)
+	{
+		if (FMath::FRand() <= LaughChance)
+			return FName(TEXT("Laugh"));
+		return NAME_None;
+	}
+
+	return NAME_None;
 }
 
-bool UGoldenActionDirectorComponent::PlayOneShot(UAnimSequenceBase* Anim)
+void UGoldenActionDirectorComponent::TryPlayTag(FName Tag)
 {
-	if (!AnimInst || !Anim) return false;
+	if (!ActionLibrary || !CachedAnimInstance || !CachedMesh)
+	{
+		DebugPrint(TEXT("TryPlayTag: Missing requirements"));
+		return;
+	}
 
-	// plays through Slot node in AnimGraph
-	UAnimMontage* Dyn = AnimInst->PlaySlotAnimationAsDynamicMontage(
-		Anim,
-		SlotName,
-		OneShotBlendIn,
-		OneShotBlendOut,
-		OneShotPlayRate,
-		OneShotLoopCount
-	);
+	// Choose cooldown by tag
+	float CooldownToUse = 0.f;
+	if (Tag == FName(TEXT("WaveSmall"))) CooldownToUse = GreetCooldownSeconds;
+	if (Tag == FName(TEXT("Laugh")))     CooldownToUse = LaughCooldownSeconds;
 
-	return (Dyn != nullptr);
+	if (!IsAllowedByCooldown(Tag, CooldownToUse))
+	{
+		DebugPrint(FString::Printf(TEXT("TryPlayTag: '%s' blocked by cooldown"), *Tag.ToString()));
+		return;
+	}
+
+	// Resolve animations from ActionLibrary.Actions
+	TArray<UObject*> AnimObjs;
+	TArray<float> Weights;
+	TArray<float> Cooldowns;
+
+	if (!ResolveActionsForTag(Tag, AnimObjs, Weights, Cooldowns) || AnimObjs.Num() == 0)
+	{
+		DebugPrint(FString::Printf(TEXT("TryPlayTag: Tag '%s' not found in ActionLibrary.Actions"), *Tag.ToString()));
+		return;
+	}
+
+	// Weighted random pick
+	float TotalWeight = 0.f;
+	for (float W : Weights) TotalWeight += FMath::Max(0.001f, W);
+
+	float Pick = FMath::FRand() * TotalWeight;
+	int32 Index = 0;
+
+	for (int32 i = 0; i < Weights.Num(); i++)
+	{
+		Pick -= FMath::Max(0.001f, Weights[i]);
+		if (Pick <= 0.f) { Index = i; break; }
+	}
+
+	UObject* AnimObj = AnimObjs.IsValidIndex(Index) ? AnimObjs[Index] : nullptr;
+	if (!AnimObj)
+	{
+		DebugPrint(TEXT("TryPlayTag: AnimObj null"));
+		return;
+	}
+
+	// Override cooldown if action row has one
+	if (Cooldowns.IsValidIndex(Index) && Cooldowns[Index] > 0.f)
+	{
+		CooldownToUse = Cooldowns[Index];
+	}
+
+	// Play Montage directly
+	if (UAnimMontage* Montage = Cast<UAnimMontage>(AnimObj))
+	{
+		DebugPrint(FString::Printf(TEXT("Play Montage: %s"), *Montage->GetName()));
+		CachedAnimInstance->Montage_Play(Montage, OneShotPlayRate);
+		SetCooldown(Tag, CooldownToUse);
+		return;
+	}
+
+	// Play Sequence through Slot as Dynamic Montage
+	if (UAnimSequenceBase* Seq = Cast<UAnimSequenceBase>(AnimObj))
+	{
+		DebugPrint(FString::Printf(TEXT("Play Seq (Slot=%s): %s"), *SlotName.ToString(), *Seq->GetName()));
+
+		UAnimMontage* Dyn = CachedAnimInstance->PlaySlotAnimationAsDynamicMontage(
+			Seq,
+			SlotName,
+			OneShotBlendIn,
+			OneShotBlendOut,
+			OneShotPlayRate,
+			OneShotLoopCount
+		);
+
+		if (Dyn)
+		{
+			SetCooldown(Tag, CooldownToUse);
+		}
+		else
+		{
+			DebugPrint(TEXT("TryPlayTag: Dynamic montage failed (Slot mismatch or AnimBP slot missing?)"));
+		}
+
+		return;
+	}
+
+	DebugPrint(TEXT("TryPlayTag: Anim is not Montage or AnimSequenceBase"));
+}
+
+void UGoldenActionDirectorComponent::CacheMeshAndAnim()
+{
+	if (CachedMesh && CachedAnimInstance) return;
+
+	AActor* Owner = GetOwner();
+	if (!Owner) return;
+
+	CachedMesh = Owner->FindComponentByClass<USkeletalMeshComponent>();
+	if (!CachedMesh)
+	{
+		DebugPrint(TEXT("CacheMeshAndAnim: No SkeletalMeshComponent found"));
+		return;
+	}
+
+	CachedAnimInstance = CachedMesh->GetAnimInstance();
+	if (!CachedAnimInstance)
+	{
+		DebugPrint(TEXT("CacheMeshAndAnim: No AnimInstance found"));
+	}
+}
+
+bool UGoldenActionDirectorComponent::IsAllowedByCooldown(FName Tag, float CooldownSeconds) const
+{
+	if (CooldownSeconds <= 0.f) return true;
+
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+	if (const float* NextAllowed = TagNextAllowedTime.Find(Tag))
+	{
+		return Now >= *NextAllowed;
+	}
+	return true;
+}
+
+void UGoldenActionDirectorComponent::SetCooldown(FName Tag, float CooldownSeconds)
+{
+	if (CooldownSeconds <= 0.f) return;
+
+	const float Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.f;
+	TagNextAllowedTime.Add(Tag, Now + CooldownSeconds);
+}
+
+// -----------------------------
+// Read ActionLibrary.Actions safely via reflection
+// -----------------------------
+bool UGoldenActionDirectorComponent::ResolveActionsForTag(
+	FName DesiredTag,
+	TArray<UObject*>& OutAnimObjs,
+	TArray<float>& OutWeights,
+	TArray<float>& OutCooldowns
+) const
+{
+	OutAnimObjs.Reset();
+	OutWeights.Reset();
+	OutCooldowns.Reset();
+
+	if (!ActionLibrary) return false;
+
+	FProperty* ActionsProp = ActionLibrary->GetClass()->FindPropertyByName(TEXT("Actions"));
+	FArrayProperty* ArrayProp = CastField<FArrayProperty>(ActionsProp);
+	if (!ArrayProp) return false;
+
+	FStructProperty* StructInner = CastField<FStructProperty>(ArrayProp->Inner);
+	if (!StructInner) return false;
+
+	FScriptArrayHelper Helper(ArrayProp, ArrayProp->ContainerPtrToValuePtr<void>(ActionLibrary));
+
+	for (int32 i = 0; i < Helper.Num(); i++)
+	{
+		uint8* ElemPtr = Helper.GetRawPtr(i);
+		if (!ElemPtr) continue;
+
+		// Tag field
+		FProperty* TagProp = StructInner->Struct->FindPropertyByName(TEXT("Tag"));
+		if (!TagProp) TagProp = StructInner->Struct->FindPropertyByName(TEXT("tag"));
+		if (!TagProp) continue;
+
+		FName TagValue = NAME_None;
+		if (FNameProperty* NameProp = CastField<FNameProperty>(TagProp))
+		{
+			TagValue = NameProp->GetPropertyValue_InContainer(ElemPtr);
+		}
+
+		if (TagValue != DesiredTag) continue;
+
+		// Anim field
+		UObject* AnimObj = nullptr;
+		if (FProperty* AnimProp = StructInner->Struct->FindPropertyByName(TEXT("Anim")))
+		{
+			if (FObjectProperty* ObjProp = CastField<FObjectProperty>(AnimProp))
+			{
+				AnimObj = ObjProp->GetObjectPropertyValue_InContainer(ElemPtr);
+			}
+		}
+
+		// Weight field
+		float Weight = 1.f;
+		if (FProperty* WeightProp = StructInner->Struct->FindPropertyByName(TEXT("Weight")))
+		{
+			if (FFloatProperty* FloatProp = CastField<FFloatProperty>(WeightProp))
+			{
+				Weight = FloatProp->GetPropertyValue_InContainer(ElemPtr);
+			}
+		}
+
+		// CooldownSeconds field
+		float Cooldown = 0.f;
+		if (FProperty* CDProp = StructInner->Struct->FindPropertyByName(TEXT("CooldownSeconds")))
+		{
+			if (FFloatProperty* FloatProp = CastField<FFloatProperty>(CDProp))
+			{
+				Cooldown = FloatProp->GetPropertyValue_InContainer(ElemPtr);
+			}
+		}
+
+		if (AnimObj)
+		{
+			OutAnimObjs.Add(AnimObj);
+			OutWeights.Add(Weight);
+			OutCooldowns.Add(Cooldown);
+		}
+	}
+
+	return OutAnimObjs.Num() > 0;
 }
 
 void UGoldenActionDirectorComponent::DebugPrint(const FString& Msg) const
 {
-	if (!bDebug || !GEngine) return;
+	if (!bDebug) return;
 
-	GEngine->AddOnScreenDebugMessage(
-		-1,
-		1.5f,
-		FColor::Cyan,
-		Msg
-	);
+	UE_LOG(LogTemp, Log, TEXT("[Golden] %s"), *Msg);
+
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(
+			-1, 2.0f,
+			FColor::Cyan,
+			FString::Printf(TEXT("[Golden] %s"), *Msg)
+		);
+	}
 }
