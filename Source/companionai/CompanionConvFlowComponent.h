@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
-#include "CompanionAIIntentTypes.h"
 #include "CompanionConvFlowComponent.generated.h"
 
 class UTypedChatUIComponent;
@@ -22,7 +21,6 @@ protected:
 	virtual void BeginPlay() override;
 
 public:
-	// === Tuning ===
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow|Signals")
 	float UserImpulseEnergy = 0.45f;
 
@@ -47,7 +45,6 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow|ReplyRules")
 	int32 MaxReplyLines = 4;
 
-	// Debug logs in Output Log
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Flow|Debug")
 	bool bDebugLogs = true;
 
@@ -65,7 +62,8 @@ private:
 	int32 StreamIndex = 0;
 	bool bStreaming = false;
 
-	FAIIntentEnvelope LastEnvelope;
+	// ✅ store last user message so gesture pick sees true context
+	FString LastUserMessage;
 
 private:
 	UFUNCTION()
@@ -76,6 +74,9 @@ private:
 
 	UFUNCTION()
 	void HandleAIError(const FString& ErrorText);
+
+	UFUNCTION()
+	void HandleAIGesturePick(const FString& GestureJsonText);
 
 	void StartStreaming(const FString& ReplyText);
 	void StopStreaming();
@@ -91,13 +92,5 @@ private:
 	void ScheduleAISpeakingOff();
 	void CancelAISpeakingOff();
 
-	// === JSON Envelope Parsing (robust) ===
-	static bool TryParseEnvelope(const FString& InText, FAIIntentEnvelope& OutEnv, FString& OutDisplayTextFallback);
-
-	static ECompanionIntent ParseIntent(const FString& S);
-	static ECompanionEmotion ParseEmotion(const FString& S);
-
-	// Robust helpers
-	static FString StripCodeFences(const FString& In);
-	static bool ExtractFirstJsonObject(const FString& In, FString& OutJson);
+	static bool TryParseGesturePickJson(const FString& In, FName& OutTag, float& OutStrength);
 };

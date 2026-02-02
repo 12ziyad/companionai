@@ -1,6 +1,4 @@
-﻿// CompanionConvFlowComponent.cpp (FULL FILE)
-
-#include "CompanionConvFlowComponent.h"
+﻿#include "CompanionConvFlowComponent.h"
 
 #include "TypedChatUIComponent.h"
 #include "RealtimeSignalsComponent.h"
@@ -34,6 +32,7 @@ void UCompanionConvFlowComponent::BeginPlay()
 	{
 		AIClient->OnAIReply.AddDynamic(this, &UCompanionConvFlowComponent::HandleAIReply);
 		AIClient->OnAIError.AddDynamic(this, &UCompanionConvFlowComponent::HandleAIError);
+		AIClient->OnAIGesturePick.AddDynamic(this, &UCompanionConvFlowComponent::HandleAIGesturePick);
 	}
 }
 
@@ -52,7 +51,9 @@ void UCompanionConvFlowComponent::HandleTypedSubmit(const FString& Message)
 	CacheRefs();
 	if (!AIClient || !Signals || !TypedUI) return;
 
-	// interruption rule: new human input cancels everything
+	LastUserMessage = Message;
+
+	// Interruption rule: new human input cancels everything
 	StopStreaming();
 	CancelAISpeakingOff();
 	SetAISpeaking(false);
@@ -105,28 +106,47 @@ void UCompanionConvFlowComponent::HandleAIReply(const FString& ReplyText)
 	CacheRefs();
 	if (!Signals || !TypedUI) return;
 
-	FAIIntentEnvelope Env;
-	FString DisplayFallback;
-	if (!TryParseEnvelope(ReplyText, Env, DisplayFallback))
+	// enforce UI rules
+	FString Clean = EnforceReplyRules(ReplyText);
+
+	// Stream the reply
+	StartStreaming(Clean);
+
+	// ✅ Immediately ask AI to choose ONE gesture using full DA catalog + context
+	if (AIClient)
 	{
-		Env.DisplayText = DisplayFallback.IsEmpty() ? ReplyText : DisplayFallback;
-		Env.Intent = ECompanionIntent::None;
-		Env.Emotion = ECompanionEmotion::Neutral;
-		Env.Intensity = 0.5f;
+		AIClient->SendGesturePickToAI(LastUserMessage, Clean);
+	}
+}
+
+void UCompanionConvFlowComponent::HandleAIGesturePick(const FString& GestureJsonText)
+{
+	CacheRefs();
+	if (!GoldenDirector || !AIClient) return;
+
+	FName Tag = NAME_None;
+	float Strength = 0.f;
+
+	if (!TryParseGesturePickJson(GestureJsonText, Tag, Strength))
+	{
+		// If parsing fails, do nothing (prefer none)
+		return;
 	}
 
-	// enforce UI rules
-	Env.DisplayText = EnforceReplyRules(Env.DisplayText);
-	LastEnvelope = Env;
-
-	// ✅ IMPORTANT FIX:
-	// Start streaming FIRST -> this sets Signals->bAITalking=true
-	// Then request actions -> so Group becomes Speaking immediately
-	StartStreaming(Env.DisplayText);
-
-	if (GoldenDirector)
+	if (Tag.IsNone() || Tag == FName(TEXT("None")))
 	{
-		GoldenDirector->RequestActionsFromAI(Env);
+		return;
+	}
+
+	GoldenDirector->PlayActionTag(Tag, Strength);
+
+	// Give AI a tiny “recent gesture” hint to reduce repeats
+	if (UWorld* World = GetWorld())
+	{
+		const float Now = World->GetTimeSeconds();
+		AIClient->SetRecentGestureSummary(
+			FString::Printf(TEXT("Just played Tag=%s at t=%.1fs. Avoid repeating same gesture immediately; respect DA cooldowns."), *Tag.ToString(), Now)
+		);
 	}
 }
 
@@ -162,26 +182,20 @@ FString UCompanionConvFlowComponent::EnforceReplyRules(const FString& InText) co
 	for (FString L : Lines)
 	{
 		L.TrimStartAndEndInline();
-		if (!L.IsEmpty())
-		{
-			CleanLines.Add(L);
-		}
+		if (!L.IsEmpty()) CleanLines.Add(L);
 	}
 
-	const int32 MaxLines = FMath::Max(1, MaxReplyLines);
-	if (CleanLines.Num() > MaxLines)
+	const int32 MaxLinesSafe = FMath::Max(1, MaxReplyLines);
+	if (CleanLines.Num() > MaxLinesSafe)
 	{
-		CleanLines.SetNum(MaxLines);
+		CleanLines.SetNum(MaxLinesSafe);
 	}
 
 	FString Out;
 	for (int32 i = 0; i < CleanLines.Num(); ++i)
 	{
 		Out += CleanLines[i];
-		if (i < CleanLines.Num() - 1)
-		{
-			Out += TEXT("\n");
-		}
+		if (i < CleanLines.Num() - 1) Out += TEXT("\n");
 	}
 
 	Out.TrimStartAndEndInline();
@@ -244,13 +258,11 @@ void UCompanionConvFlowComponent::StreamStep()
 	const FString Partial = FullReply.Left(StreamIndex);
 
 	TypedUI->SetHeadBubbleText(Partial, false);
-
 	Signals->SetAITalkingRuntime(true, AIEnergyDuringStream);
 
 	if (StreamIndex >= FullReply.Len())
 	{
 		StopStreaming();
-
 		TypedUI->SetHeadBubbleText(Partial, true, AIAutoHideSeconds);
 		ScheduleAISpeakingOff();
 	}
@@ -264,10 +276,7 @@ void UCompanionConvFlowComponent::ScheduleAISpeakingOff()
 	{
 		World->GetTimerManager().SetTimer(
 			AITailTimer,
-			[this]()
-			{
-				SetAISpeaking(false);
-			},
+			[this]() { SetAISpeaking(false); },
 			FMath::Max(0.01f, AITalkTailSeconds),
 			false
 		);
@@ -286,67 +295,19 @@ void UCompanionConvFlowComponent::SetAISpeaking(bool bOn)
 {
 	if (!Signals) return;
 
-	if (bOn)
-	{
-		Signals->SetAITalkingRuntime(true, AIEnergyDuringStream);
-	}
-	else
-	{
-		Signals->SetAITalkingRuntime(false, 0.f);
-	}
+	if (bOn) Signals->SetAITalkingRuntime(true, AIEnergyDuringStream);
+	else     Signals->SetAITalkingRuntime(false, 0.f);
 }
 
-// ===============================
-// JSON Envelope Parsing
-// ===============================
-
-ECompanionIntent UCompanionConvFlowComponent::ParseIntent(const FString& S)
+bool UCompanionConvFlowComponent::TryParseGesturePickJson(const FString& In, FName& OutTag, float& OutStrength)
 {
-	const FString L = S.ToLower();
+	OutTag = NAME_None;
+	OutStrength = 0.f;
 
-	if (L == "greet") return ECompanionIntent::Greet;
-	if (L == "bye") return ECompanionIntent::Bye;
-	if (L == "agree") return ECompanionIntent::Agree;
-	if (L == "disagree") return ECompanionIntent::Disagree;
-	if (L == "confused") return ECompanionIntent::Confused;
-	if (L == "excited") return ECompanionIntent::Excited;
-	if (L == "sad") return ECompanionIntent::Sad;
-	if (L == "funny") return ECompanionIntent::Funny;
-	if (L == "thanks") return ECompanionIntent::Thanks;
-	if (L == "apology") return ECompanionIntent::Apology;
-	if (L == "question") return ECompanionIntent::Question;
-
-	return ECompanionIntent::None;
-}
-
-ECompanionEmotion UCompanionConvFlowComponent::ParseEmotion(const FString& S)
-{
-	const FString L = S.ToLower();
-
-	if (L == "happy") return ECompanionEmotion::Happy;
-	if (L == "calm") return ECompanionEmotion::Calm;
-	if (L == "shy") return ECompanionEmotion::Shy;
-	if (L == "sad") return ECompanionEmotion::Sad;
-	if (L == "angry") return ECompanionEmotion::Angry;
-	if (L == "surprised") return ECompanionEmotion::Surprised;
-	if (L == "playful") return ECompanionEmotion::Playful;
-
-	return ECompanionEmotion::Neutral;
-}
-
-bool UCompanionConvFlowComponent::TryParseEnvelope(const FString& InText, FAIIntentEnvelope& OutEnv, FString& OutDisplayTextFallback)
-{
-	OutEnv = FAIIntentEnvelope();
-	OutDisplayTextFallback = InText;
-
-	FString S = InText;
+	FString S = In;
 	S.TrimStartAndEndInline();
 
-	// Must look like JSON
-	if (!S.StartsWith(TEXT("{")))
-	{
-		return false;
-	}
+	if (!S.StartsWith(TEXT("{"))) return false;
 
 	TSharedPtr<FJsonObject> Obj;
 	TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(S);
@@ -356,55 +317,15 @@ bool UCompanionConvFlowComponent::TryParseEnvelope(const FString& InText, FAIInt
 		return false;
 	}
 
-	FString DisplayText;
-	Obj->TryGetStringField(TEXT("displayText"), DisplayText);
+	FString TagStr;
+	Obj->TryGetStringField(TEXT("tag"), TagStr);
 
-	FString IntentStr;
-	Obj->TryGetStringField(TEXT("intent"), IntentStr);
+	double Strength = 0.0;
+	Obj->TryGetNumberField(TEXT("strength"), Strength);
 
-	FString EmotionStr;
-	Obj->TryGetStringField(TEXT("emotion"), EmotionStr);
+	TagStr.TrimStartAndEndInline();
+	OutTag = FName(*TagStr);
+	OutStrength = FMath::Clamp((float)Strength, 0.f, 1.f);
 
-	double Intensity = 0.5;
-	Obj->TryGetNumberField(TEXT("intensity"), Intensity);
-
-	OutEnv.DisplayText = DisplayText;
-	OutEnv.Intent = ParseIntent(IntentStr);
-	OutEnv.Emotion = ParseEmotion(EmotionStr);
-	OutEnv.Intensity = FMath::Clamp((float)Intensity, 0.f, 1.f);
-
-	// actions
-	const TArray<TSharedPtr<FJsonValue>>* ActionsArr = nullptr;
-	if (Obj->TryGetArrayField(TEXT("actions"), ActionsArr) && ActionsArr)
-	{
-		for (const TSharedPtr<FJsonValue>& V : *ActionsArr)
-		{
-			if (!V.IsValid()) continue;
-			const TSharedPtr<FJsonObject> A = V->AsObject();
-			if (!A.IsValid()) continue;
-
-			FString TagStr;
-			A->TryGetStringField(TEXT("tag"), TagStr);
-
-			double Strength = 1.0;
-			A->TryGetNumberField(TEXT("strength"), Strength);
-
-			FAIActionCommand Cmd;
-			Cmd.Tag = FName(*TagStr);
-			Cmd.Strength = FMath::Clamp((float)Strength, 0.f, 1.f);
-
-			if (!Cmd.Tag.IsNone())
-			{
-				OutEnv.Actions.Add(Cmd);
-			}
-		}
-	}
-
-	// If displayText missing, fallback to original
-	if (OutEnv.DisplayText.TrimStartAndEnd().IsEmpty())
-	{
-		OutEnv.DisplayText = OutDisplayTextFallback;
-	}
-
-	return true;
+	return !OutTag.IsNone();
 }

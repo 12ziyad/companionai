@@ -1,6 +1,4 @@
-﻿// CompanionAIClientComponent.cpp (FULL FILE)
-
-#include "CompanionAIClientComponent.h"
+﻿#include "CompanionAIClientComponent.h"
 
 #include "HttpModule.h"
 #include "Interfaces/IHttpResponse.h"
@@ -9,8 +7,8 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 
-#include "Engine/Engine.h" // GEngine on-screen debug
-#include "Misc/OutputDeviceNull.h"
+#include "Engine/Engine.h"
+#include "CompanionActionLibrary.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogCompanionAI, Log, All);
 
@@ -18,37 +16,44 @@ UCompanionAIClientComponent::UCompanionAIClientComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
 
-	// ✅ Default persona prompt (JSON envelope ONLY)
-	SystemPrompt =
-		TEXT("You are a real human-like companion.\n")
-		TEXT("Return ONLY ONE JSON object. No markdown. No extra text. No code fences.\n")
-		TEXT("You MUST follow this schema exactly:\n")
-		TEXT("{\n")
-		TEXT("  \"displayText\": \"string (max 4 lines)\",\n")
-		TEXT("  \"intent\": \"greet|bye|agree|disagree|confused|excited|sad|funny|thanks|apology|question|none\",\n")
-		TEXT("  \"emotion\": \"neutral|happy|calm|shy|sad|angry|surprised|playful\",\n")
-		TEXT("  \"intensity\": 0.0,\n")
-		TEXT("  \"actions\": [ { \"tag\": \"WaveSmall|TalkLoop_Generic|Laugh|Cry|Angry|PointRight\", \"strength\": 0.0 } ]\n")
-		TEXT("}\n")
-		TEXT("Rules:\n")
-		TEXT("- Always include intent.\n")
-		TEXT("- If the user greets in any way -> intent=greet and include actions with tag WaveSmall.\n")
-		TEXT("- If the user says bye in any way -> intent=bye and include actions with tag WaveSmall.\n")
-		TEXT("- Keep actions minimal (0-2).\n");
+	// Optional extra prompt injected into the "text" payload (worker already has its own system prompt)
+	BaseSystemPrompt =
+		TEXT("You are a cute, alive companion. Reply short (1-2 sentences).");
+
+	bUseSystemPrompt = false;
+	bWrapAsChatFormat = false;
+	bIncludeActionCatalog = true;
 }
 
 void UCompanionAIClientComponent::SendTextToAI(const FString& UserText)
 {
 	FString Clean = UserText;
 	Clean.TrimStartAndEndInline();
-
 	if (Clean.IsEmpty())
 	{
 		OnAIError.Broadcast(TEXT("Empty text. Nothing to send."));
 		return;
 	}
 
-	// ✅ Human wins: cancel any older request
+	SendInternal(BuildReplyPayloadText(Clean), TEXT("reply"), ECompanionAIRequestKind::ReplyText);
+}
+
+void UCompanionAIClientComponent::SendGesturePickToAI(const FString& UserText, const FString& AssistantReplyText)
+{
+	FString U = UserText; U.TrimStartAndEndInline();
+	FString A = AssistantReplyText; A.TrimStartAndEndInline();
+
+	if (U.IsEmpty() || A.IsEmpty())
+	{
+		OnAIError.Broadcast(TEXT("GesturePick: missing user or assistant text."));
+		return;
+	}
+
+	SendInternal(BuildGesturePayloadText(U, A), TEXT("gesture"), ECompanionAIRequestKind::GesturePick);
+}
+
+void UCompanionAIClientComponent::SendInternal(const FString& FinalText, const FString& Mode, ECompanionAIRequestKind Kind)
+{
 	CancelCurrentRequest();
 
 	if (ChatEndpoint.IsEmpty())
@@ -57,66 +62,12 @@ void UCompanionAIClientComponent::SendTextToAI(const FString& UserText)
 		return;
 	}
 
-	// ==========================
-	// Build FINAL text payload
-	// ==========================
-	FString FinalText = Clean;
+	CurrentKind = Kind;
 
-	if (bUseSystemPrompt)
-	{
-		const FString P = SystemPrompt;
-
-		if (bWrapAsChatFormat)
-		{
-			// Chat-style wrapper
-			FinalText =
-				FString::Printf(
-					TEXT("SYSTEM:\n%s\n\nUSER:\n%s\n\nASSISTANT:"),
-					*P,
-					*Clean
-				);
-		}
-		else
-		{
-			// Simple prepend
-			FinalText =
-				FString::Printf(
-					TEXT("%s\n\nUser: %s\nCompanion:"),
-					*P,
-					*Clean
-				);
-		}
-	}
-
-	// ✅ Debug prints (on-screen + log)
-	UE_LOG(LogCompanionAI, Log, TEXT("SendTextToAI: UsePrompt=%d Wrap=%d"),
-		bUseSystemPrompt ? 1 : 0,
-		bWrapAsChatFormat ? 1 : 0);
-
-	UE_LOG(LogCompanionAI, Log, TEXT("FinalText preview: %s"), *FinalText.Left(200));
-
-	if (bDebugPrintToScreen && GEngine)
-	{
-		GEngine->AddOnScreenDebugMessage(
-			-1,
-			DebugScreenSeconds,
-			FColor::Cyan,
-			FString::Printf(TEXT("AI SEND ✅ Prompt=%s Wrap=%s"),
-				bUseSystemPrompt ? TEXT("ON") : TEXT("OFF"),
-				bWrapAsChatFormat ? TEXT("ON") : TEXT("OFF"))
-		);
-
-		GEngine->AddOnScreenDebugMessage(
-			-1,
-			DebugScreenSeconds,
-			FColor::Yellow,
-			FString::Printf(TEXT("Payload preview: %s"), *FinalText.Left(120))
-		);
-	}
-
-	// Build JSON body: { "text": "..." }
+	// Build JSON body: { "text": "...", "mode": "reply|gesture" }
 	TSharedPtr<FJsonObject> Root = MakeShared<FJsonObject>();
 	Root->SetStringField(TEXT("text"), FinalText);
+	Root->SetStringField(TEXT("mode"), Mode);
 
 	FString Body;
 	{
@@ -133,11 +84,18 @@ void UCompanionAIClientComponent::SendTextToAI(const FString& UserText)
 	Req->SetVerb(TEXT("POST"));
 	Req->SetHeader(TEXT("Content-Type"), TEXT("application/json"));
 	Req->SetContentAsString(Body);
-
 	Req->OnProcessRequestComplete().BindUObject(this, &UCompanionAIClientComponent::HandleResponse);
 	Req->SetTimeout(RequestTimeoutSeconds);
 
 	bRequestInFlight = true;
+
+	if (bDebugPrintToScreen && GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(
+			-1, DebugScreenSeconds, FColor::Cyan,
+			FString::Printf(TEXT("AI SEND ✅ mode=%s"), *Mode)
+		);
+	}
 
 	const bool bStarted = Req->ProcessRequest();
 	if (!bStarted)
@@ -152,19 +110,15 @@ void UCompanionAIClientComponent::CancelCurrentRequest()
 {
 	if (ActiveRequest.IsValid())
 	{
-		// Track cancelled request so callback can be ignored safely
 		LastCancelledRequestRaw = ActiveRequest.Get();
-
 		ActiveRequest->CancelRequest();
 		ActiveRequest.Reset();
 	}
-
 	bRequestInFlight = false;
 }
 
 void UCompanionAIClientComponent::HandleResponse(FHttpRequestPtr Request, FHttpResponsePtr Response, bool bWasSuccessful)
 {
-	// ✅ If this callback belongs to the cancelled request, ignore silently
 	if (LastCancelledRequestRaw != nullptr && Request.Get() == LastCancelledRequestRaw)
 	{
 		LastCancelledRequestRaw = nullptr;
@@ -176,28 +130,25 @@ void UCompanionAIClientComponent::HandleResponse(FHttpRequestPtr Request, FHttpR
 
 	if (!bWasSuccessful || !Response.IsValid())
 	{
-		OnAIError.Broadcast(TEXT("Request failed (no response). Check internet / endpoint / SSL."));
+		OnAIError.Broadcast(TEXT("Request failed (no response). Check internet/endpoint."));
 		return;
 	}
 
 	const int32 Code = Response->GetResponseCode();
 	const FString RespStr = Response->GetContentAsString();
 
-	UE_LOG(LogCompanionAI, Log, TEXT("HTTP Code=%d Resp(first 200)=%s"), Code, *RespStr.Left(200));
+	UE_LOG(LogCompanionAI, Log, TEXT("HTTP Code=%d Resp(first200)=%s"), Code, *RespStr.Left(200));
 
 	if (Code < 200 || Code >= 300)
 	{
-		const FString Err = FString::Printf(TEXT("HTTP %d: %s"), Code, *RespStr);
-		OnAIError.Broadcast(Err);
+		OnAIError.Broadcast(FString::Printf(TEXT("HTTP %d: %s"), Code, *RespStr));
 		return;
 	}
 
-	FString Reply;
-	FString JsonErr;
+	FString Reply, JsonErr;
 	if (!ExtractReplyTextFromJson(RespStr, Reply, JsonErr))
 	{
-		const FString Err = FString::Printf(TEXT("JSON parse failed: %s | Raw: %s"), *JsonErr, *RespStr);
-		OnAIError.Broadcast(Err);
+		OnAIError.Broadcast(FString::Printf(TEXT("JSON parse failed: %s | Raw: %s"), *JsonErr, *RespStr.Left(400)));
 		return;
 	}
 
@@ -208,18 +159,20 @@ void UCompanionAIClientComponent::HandleResponse(FHttpRequestPtr Request, FHttpR
 		return;
 	}
 
-	// ✅ Extra debug
 	if (bDebugPrintToScreen && GEngine)
 	{
-		GEngine->AddOnScreenDebugMessage(
-			-1,
-			DebugScreenSeconds,
-			FColor::Green,
-			FString::Printf(TEXT("AI REPLY ✅ %s"), *Reply.Left(80))
-		);
+		GEngine->AddOnScreenDebugMessage(-1, DebugScreenSeconds, FColor::Green, FString::Printf(TEXT("AI REPLY ✅ %s"), *Reply.Left(80)));
 	}
 
-	OnAIReply.Broadcast(Reply);
+	// Route by request kind
+	if (CurrentKind == ECompanionAIRequestKind::GesturePick)
+	{
+		OnAIGesturePick.Broadcast(Reply);
+	}
+	else
+	{
+		OnAIReply.Broadcast(Reply);
+	}
 }
 
 bool UCompanionAIClientComponent::ExtractReplyTextFromJson(const FString& JsonString, FString& OutReply, FString& OutError)
@@ -236,7 +189,6 @@ bool UCompanionAIClientComponent::ExtractReplyTextFromJson(const FString& JsonSt
 		return false;
 	}
 
-	// expected: { "replyText": "..." }
 	if (!Obj->TryGetStringField(TEXT("replyText"), OutReply))
 	{
 		FString WorkerError;
@@ -252,4 +204,68 @@ bool UCompanionAIClientComponent::ExtractReplyTextFromJson(const FString& JsonSt
 	}
 
 	return true;
+}
+
+FString UCompanionAIClientComponent::BuildReplyPayloadText(const FString& UserText) const
+{
+	if (!bUseSystemPrompt || BaseSystemPrompt.TrimStartAndEnd().IsEmpty())
+	{
+		return UserText;
+	}
+
+	if (bWrapAsChatFormat)
+	{
+		return FString::Printf(TEXT("SYSTEM:\n%s\n\nUSER:\n%s\n\nASSISTANT:"), *BaseSystemPrompt, *UserText);
+	}
+
+	return FString::Printf(TEXT("%s\n\nUser: %s\nCompanion:"), *BaseSystemPrompt, *UserText);
+}
+
+FString UCompanionAIClientComponent::BuildGesturePayloadText(const FString& UserText, const FString& AssistantReplyText) const
+{
+	FString Catalog;
+	if (bIncludeActionCatalog && ActionLibrary)
+	{
+		Catalog = ActionLibrary->BuildActionCatalogText();
+	}
+
+	FString Recent = RecentGestureSummary;
+	if (Recent.IsEmpty())
+	{
+		Recent = TEXT("(none)");
+	}
+
+	// Strong, explicit constraints for gesture selection
+	FString Prompt;
+	Prompt += TEXT("You are selecting ONE body gesture for a virtual companion.\n");
+	Prompt += TEXT("Decide based on meaning, not single words like \"hey\" inside a sentence.\n");
+	Prompt += TEXT("Follow AvoidWhen strictly. Prefer None over a wrong gesture.\n");
+	Prompt += TEXT("Output ONLY valid JSON: {\"tag\":\"<Tag or None>\",\"strength\":0.0}\n\n");
+
+	Prompt += TEXT("RECENT_GESTURE_HINT:\n");
+	Prompt += Recent;
+	Prompt += TEXT("\n\n");
+
+	Prompt += TEXT("USER_MESSAGE:\n");
+	Prompt += UserText;
+	Prompt += TEXT("\n\nASSISTANT_REPLY:\n");
+	Prompt += AssistantReplyText;
+	Prompt += TEXT("\n\n");
+
+	if (!Catalog.IsEmpty())
+	{
+		Prompt += Catalog;
+		Prompt += TEXT("\n");
+	}
+
+	Prompt += TEXT("Return JSON now.");
+
+	// Hard cap (avoid enormous requests)
+	const int32 MaxLen = 12000;
+	if (Prompt.Len() > MaxLen)
+	{
+		Prompt.LeftInline(MaxLen);
+	}
+
+	return Prompt;
 }
