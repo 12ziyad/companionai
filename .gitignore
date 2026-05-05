@@ -1,124 +1,27 @@
-# ===============================
-# Visual Studio / IDE files
-# ===============================
-.vs/
-.vscode/
-.idea/
-*.sln
-*.suo
-*.user
-*.userosscache
-*.sdf
-*.opensdf
-*.VC.db
-*.VC.opendb
-
-# ===============================
-# Compiled Object files
-# ===============================
-*.slo
-*.lo
-*.o
-*.obj
-
-# ===============================
-# Precompiled Headers
-# ===============================
-*.gch
-*.pch
-
-# ===============================
-# Compiled Dynamic libraries
-# ===============================
-*.so
-*.dylib
-*.dll
-
-# ===============================
-# Compiled Static libraries
-# ===============================
-*.lai
-*.la
-*.a
-*.lib
-
-# ===============================
-# Executables
-# ===============================
-*.exe
-*.out
-*.app
-*.ipa
-
-# ===============================
-# Xcode / Workspace
-# ===============================
-*.xcodeproj
-*.xcworkspace
-
-# ===============================
-# Precompiled / Source art (optional)
-# ===============================
-SourceArt/**/*.png
-SourceArt/**/*.tga
-
-# ===============================
-# Unreal Engine generated folders
-# ===============================
+﻿# Unreal generated folders
 Binaries/
 Build/
 DerivedDataCache/
 Intermediate/
 Saved/
+.vs/
 
-# Plugin generated folders
-Plugins/**/Binaries/
-Plugins/**/Intermediate/
+# Local backups
+Backup/
+Backup1/
 
-# ===============================
-# Unreal logs / temp
-# ===============================
+# IDE/build files
+*.sln
+*.opensdf
+*.sdf
+*.suo
+*.user
+*.VC.db
 *.log
-*.tmp
-*.bak
 
-# ===============================
-# Built data for maps
-# ===============================
-*_BuiltData.uasset
-
-# ===============================
-# Pak blacklist exceptions
-# ===============================
-!Build/*/
-Build/*/**
-!Build/*/PakBlacklist*.txt
-!Build/**/*.ico
-
-# ===============================
-# META HUMAN (🔥 IMPORTANT 🔥)
-# Ignore huge MetaHuman source assets (regeneratable)
-# ===============================
-Content/MetaHumans/**/SourceAssets/
-
-# (Optional but recommended) MetaHuman cache data
-Content/MetaHumans/**/DerivedDataCache/
-
-# (Optional but recommended) Quixel Bridge / Megascans cache (can be huge)
-Megascans/
-Downloaded/
-
-# ===============================
-# Unreal crash / autosaves (extra safety)
-# ===============================
-Saved/Autosaves/
-Saved/Backup/
-Saved/Crashes/
-
-# ===============================
-# OS junk
-# ===============================
-.DS_Store
-Thumbs.db
-ehthumbs.db
-Desktop.ini
+# Secrets / local config
+.env
+*.pem
+*.key
+*secret*
+*private*
