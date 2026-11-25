@@ -2,10 +2,13 @@
 
 #include "Engine/Engine.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Character.h"
+#include "Engine/SkeletalMesh.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimSequenceBase.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/Skeleton.h"
 
 #include "CompanionActionLibrary.h"
 
@@ -79,6 +82,16 @@ void UGoldenActionDirectorComponent::TryPlayTagInternal(FName Tag)
 		DebugPrint(FString::Printf(TEXT("TryPlayTagInternal: Tag '%s' not found in DA"), *Tag.ToString()));
 		return;
 	}
+	const USkeleton* BodySkeleton = CachedMesh->GetSkeletalMeshAsset()->GetSkeleton();
+	Candidates.RemoveAll([BodySkeleton](const FCompanionActionDef* Action)
+	{
+		return !Action || !Action->Anim || Action->Anim->GetSkeleton() != BodySkeleton;
+	});
+	if (Candidates.IsEmpty())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[Golden] %s has no clip retargeted to %s"), *Tag.ToString(), *GetNameSafe(BodySkeleton));
+		return;
+	}
 
 	// Weighted pick
 	float Total = 0.f;
@@ -137,30 +150,41 @@ void UGoldenActionDirectorComponent::TryPlayTagInternal(FName Tag)
 
 void UGoldenActionDirectorComponent::CacheMeshAndAnim()
 {
-	if (CachedMesh && CachedAnimInstance) return;
-
 	AActor* Owner = GetOwner();
 	if (!Owner) return;
-
-	// Prefer mesh by name (Mesh)
+	// MetaHumans have separate face and clothing meshes in addition to the body.
 	TArray<USkeletalMeshComponent*> Meshes;
 	Owner->GetComponents<USkeletalMeshComponent>(Meshes);
-
-	for (USkeletalMeshComponent* M : Meshes)
+	CachedMesh = nullptr;
+	CachedAnimInstance = nullptr;
+	static const FName MetaHumanBodyName(TEXT("Body"));
+	for (USkeletalMeshComponent* Mesh : Meshes)
 	{
-		if (M && M->GetFName() == BodyMeshComponentName)
+		if (!Mesh || !Mesh->GetSkeletalMeshAsset()) continue;
+		if (Mesh->GetFName() == BodyMeshComponentName)
 		{
-			CachedMesh = M;
+			CachedMesh = Mesh;
 			break;
+		}
+		if (Mesh->GetFName() == MetaHumanBodyName)
+		{
+			CachedMesh = Mesh;
 		}
 	}
 
-	if (!CachedMesh && Meshes.Num() > 0)
+	if (!CachedMesh)
 	{
-		CachedMesh = Meshes[0];
+		if (const ACharacter* Character = Cast<ACharacter>(Owner))
+		{
+			CachedMesh = Character->GetMesh();
+		}
+		else if (Meshes.Num() == 1)
+		{
+			CachedMesh = Meshes[0];
+		}
 	}
 
-	if (!CachedMesh)
+	if (!CachedMesh || !CachedMesh->GetSkeletalMeshAsset())
 	{
 		DebugPrint(TEXT("CacheMeshAndAnim: No SkeletalMeshComponent found"));
 		return;
