@@ -1,0 +1,36 @@
+﻿Start (s),End (s),Action,Source
+0,1.64,Quinn forward walk,/Game/FemaleEveryday/DEMO/Characters/Mannequins/Animations/Quinn/AS_Walk_Fwd
+1.64,6.56,Friendly acknowledgment,/Game/CompanionAI/DanielleLibrary/Conversationoptions/AS_FriendlyWave_F_Reaction
+6.56,8.35,Settle into standing,/Game/CompanionAI/DanielleLibrary/Standingtransitions/AS_Quinn_TransitionTo_Idle_F
+8.35,11.7,Nod yes,/Game/CompanionAI/DanielleLibrary/Listening/AS_Nod_Yes_F_Gesture
+11.7,14.72,Settle onto left foot,/Game/CompanionAI/DanielleLibrary/Pauses/AS_WeightShift_Left_Idle_F
+14.72,18.8,Indicate something,/Game/CompanionAI/DanielleLibrary/Speaking/am_Stand_LookAt_05_PointRHand
+18.8,22.2,Quinn forward walk,/Game/FemaleEveryday/DEMO/Characters/Mannequins/Animations/Quinn/AS_Walk_Fwd
+22.2,24.8,Settle into standing,/Game/CompanionAI/DanielleLibrary/Standingtransitions/AS_Quinn_TransitionTo_Idle_F
+24.8,28.9,Tuck hair back,/Game/CompanionAI/DanielleLibrary/Pauses/AS_HairTuckBehindEar_Idle_F
+28.9,31.55,Step back and relax,/Game/CompanionAI/DanielleLibrary/Standingtransitions/AS_StepBackRelax_Idle_F
+31.55,36.0,Casual conversation,/Game/CompanionAI/DanielleLibrary/Speaking/am_Stand_Conv_Talk_05_Generic
+36.0,37.96,Talk with one hand,/Game/CompanionAI/DanielleLibrary/Speaking/AS_HandWave_Talk_F_Gesture
+37.96,39.6,Disappointment,/Game/CompanionAI/DanielleLibrary/Speaking/AS_Disappointed_F_Gesture
+39.6,45.6,Listen with arms folded,/Game/CompanionAI/DanielleLibrary/Listening/AS_CrossedArms_Idle_F
+45.6,48.64,Nod yes,/Game/CompanionAI/DanielleLibrary/Listening/AS_Nod_Yes_F_Gesture
+48.64,51.62,Build to anger B,/Game/CompanionAI/DanielleLibrary/Speaking/AS_To_Angry_Talk_B_F_Reaction
+51.62,55.92,Folded-arm reply,/Game/CompanionAI/DanielleLibrary/Speaking/AS_HandsCrossed_Talk_F_Gesture
+55.92,61.72,Sit down,/Game/CompanionAI/DanielleLibrary/Chairmovements/AS_SitDown_Chair_F_Action
+61.72,73.9,Stay seated,/Game/CompanionAI/DanielleLibrary/Chairmovements/AS_SitDown_Chair_Loop_F_Action
+73.9,81.42,Stand up,/Game/CompanionAI/DanielleLibrary/Chairmovements/AS_StandUp_Chair_F_Action
+81.42,83.71,Stretch the back,/Game/CompanionAI/DanielleLibrary/Smallmovements/AS_LightStretch_Back_F_Action
+83.71,87.3,Show relief,/Game/CompanionAI/DanielleLibrary/Speaking/AS_HandOnChest_Relief_F_Action
+87.3,89.95,Casual conversation,/Game/CompanionAI/DanielleLibrary/Speaking/am_Stand_Conv_Talk_05_Generic
+89.95,94.75,Take a deep breath,/Game/CompanionAI/DanielleLibrary/Pauses/AS_BreathDeep_Idle_F
+94.75,97.5,Nod yes,/Game/CompanionAI/DanielleLibrary/Listening/AS_Nod_Yes_F_Gesture
+97.5,99.13,Settle onto right foot,/Game/CompanionAI/DanielleLibrary/Pauses/AS_WeightShift_Right_Idle_F
+99.13,104.15,Confident reply,/Game/CompanionAI/DanielleLibrary/Conversationoptions/AS_ConfidentPose_F_Gesture
+104.15,106.16,Give approval,/Game/CompanionAI/DanielleLibrary/Speaking/AS_ThumbsUp_F_Reaction
+106.16,109.4,Step back and relax,/Game/CompanionAI/DanielleLibrary/Standingtransitions/AS_StepBackRelax_Idle_F
+109.4,111.34,Nod yes,/Game/CompanionAI/DanielleLibrary/Listening/AS_Nod_Yes_F_Gesture
+111.34,113.71,Adjust sleeve,/Game/CompanionAI/DanielleLibrary/Pauses/AS_FixSleeve_F_Action
+113.71,116.46,Casual conversation,/Game/CompanionAI/DanielleLibrary/Speaking/am_Stand_Conv_Talk_05_Generic
+116.46,120,Settle into standing,/Game/CompanionAI/DanielleLibrary/Standingtransitions/AS_Quinn_TransitionTo_Idle_F
+65.64,67.66,"Seated open-hand explanation, arm layer",/Game/FemaleEveryday/Volume2/Animations/AS_ArmsOpen_Explain_F_Gesture
+67.18,73.96,"Seated conversational reach, arm layer",/Game/CompanionAI/DanielleLibrary/Speaking/AS_Talk

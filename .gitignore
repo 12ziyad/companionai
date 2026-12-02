@@ -25,3 +25,10 @@ Backup1/
 *.key
 *secret*
 *private*
+
+# Local Python and Cloudflare runtime files
+__pycache__/
+*.pyc
+.wrangler/
+.dev.vars
+.dev.vars.*

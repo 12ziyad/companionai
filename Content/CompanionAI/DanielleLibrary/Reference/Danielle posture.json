@@ -1,0 +1,12 @@
+{
+  "source": "/Game/FemaleEveryday/Volume1/Animations/AS_Neutral_B_Idle_F",
+  "seconds": 11.933333,
+  "shoulder_joint_span_cm": 27.455903016750728,
+  "approved_preview": "Danielle-Neutral-Standing-6s.mp4",
+  "screenshot_sources": {
+    "0:00": "AS_Quinn_TransitionTo_Idle_F",
+    "0:27": "am_Stand_LookAt_05_PointRHand",
+    "2:26": "AS_Talk",
+    "2:55": "am_Stand_Conv_Talk_05_Generic"
+  }
+}

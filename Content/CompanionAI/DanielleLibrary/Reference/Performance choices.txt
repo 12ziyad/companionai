@@ -1,0 +1,18 @@
+Danielle's animation direction
+
+Use the Animation inventory for decisions by source asset. Numbers depend on the review video. The Movement Selection and Conversation Animation Comparison use independent numbering.
+
+Standing and greeting
+Use Movement 15 frequently for settling into standing. Mix Movement 13 and the existing left and right weight shifts to vary her stance. Exclude Movement 16 and 17 from the selection. Use Movement 18 for an occasional stretch. Movement 23 is the main spoken hello. Use Movement 24 occasionally for a confident reply.
+
+Conversation
+Favor calm listening, responsive nods and the folded-arm listening pose. Reserve active speaking gestures for Danielle's lines. The folded-arm speaking take fits serious replies. Settle the hands at the end of a phrase. Use casual conversation often, the broad side reach rarely, and one-arm talk sparingly. Exclude low-key conversation and listen-through-a-turn. Allow a deep breath regularly and a hair tuck more often. Sleeve adjustments belong in shared silence. Use relief, approval, pointing and disappointment more often when their meaning fits. Thinking, considering and shrugging are context-dependent. Build to anger B can accompany a firm boundary in response to a hurtful remark. Blend transitions in posture and emotion across turns. A change of speaker alone does not require standing or sitting.
+
+Visual reference
+Use Danielle's approved full-body appearance, navy tee and saved straight-standing Quinn posture reference. Keep natural shoulder and spine motion, relaxed hands, and clearance at the hips. Use full-body framing for selection reels. Exclude the most recently purchased MocapATLAS pack.
+
+Main walk
+W08 from the Walking Library is Danielle's primary walk. Use the hand-clearance-corrected Roomwalks/W08_RoomMobility take.
+For the conversation film, use the fitted blue pants and black shoes from the W01-W03 walking-library preview with Danielle's navy MetaHuman crewneck.
+The revised Red Door film uses the original Female Everyday Quinn demo AS_Walk_Fwd for the entrance and the walk during speech. The revised cue sheet records both passages.
+When Danielle speaks while seated, lift both hands clear of her crossed thigh and time the gesture to the line. Let her hands settle when she listens. The revised Red Door seated reply uses the open-hand explanation and a short conversational reach over the seated lower body.

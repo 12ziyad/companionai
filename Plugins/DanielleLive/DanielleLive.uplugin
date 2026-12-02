@@ -1,0 +1,6 @@
+{
+    "FileVersion": 3, "Version": 1, "VersionName": "1.0", "FriendlyName": "Danielle Live",
+    "Category": "Gameplay", "EnabledByDefault": true, "CanContainContent": false,
+    "Modules": [{"Name":"DanielleLive","Type":"Runtime","LoadingPhase":"Default"}],
+    "Plugins": [{"Name":"MetaHumanCoreTech","Enabled":true,"TargetAllowList":["Editor"]},{"Name":"NNERuntimeORT","Enabled":true,"TargetAllowList":["Editor"]}]
+}

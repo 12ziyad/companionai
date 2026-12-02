@@ -1,0 +1,27 @@
+{
+  "name": "danielle-live-room",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-30",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "binding": "ASSETS",
+    "directory": "./public",
+    "run_worker_first": [
+      "/api/*"
+    ]
+  },
+  "ai": {
+    "binding": "AI"
+  },
+  "ratelimits": [
+    {
+      "name": "VOICE_LIMIT",
+      "namespace_id": "17462",
+      "simple": {
+        "limit": 20,
+        "period": 60
+      }
+    }
+  ]
+}

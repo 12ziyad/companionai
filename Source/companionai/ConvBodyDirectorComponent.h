@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
@@ -57,7 +57,7 @@ protected:
 	void EnterIdle();
 
 	void UpdateSimpleNod(float DeltaTime, float UserEnergy);
-	float EvalNod01(float T01) const;
+
 
 	// ✅ NEW: gestures
 	EIntensityTier ComputeIntensityTier(float AIEnergy01) const;
@@ -145,26 +145,13 @@ private:
 	UPROPERTY(EditAnywhere, Category = "Body|Listening|SimpleNod")
 	float NodDurMax = 0.95f;
 
-	UPROPERTY(EditAnywhere, Category = "Body|Listening|SimpleNod")
-	float NodAmpMinDeg = 2.5f;
-
-	UPROPERTY(EditAnywhere, Category = "Body|Listening|SimpleNod")
-	float NodAmpMaxDeg = 7.5f;
-
-	UPROPERTY(EditAnywhere, Category = "Body|Listening|SimpleNod")
-	float DoubleNodChance = 0.20f;
-
-	UPROPERTY(EditAnywhere, Category = "Body|Listening|SimpleNod")
-	float HeavyNodChance = 0.10f;
-
 	float WaitTimer = 0.f;
 	float NextWait = 1.4f;
 
-	bool  bNodActive = false;
-	float NodTime = 0.f;
-	float NodDuration = 0.7f;
-	float NodAmpDeg = 4.f;
-	int32 NodCycles = 1;
+
+
+
+
 
 	// ===========================
 	// ✅ NEW: Gesture Scheduling
